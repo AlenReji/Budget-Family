@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://wwjfvvwitmqrjqkfmtze.supabase.co wss://wwjfvvwitmqrjqkfmtze.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Budget Family">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-192.png" type="image/png">
+<meta name="theme-color" content="#f5f5f7">
+<title>Budget Family</title>
+<style>
+:root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1d1d1f;background:#f5f5f7;--muted:#62626b;--border:#e8e8ed;--blue:#005bc4}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1000px;margin:auto;padding:60px 28px}
+header,.section-head,.actions,.entry,.month-nav{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{margin-bottom:28px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(36px,7vw,56px);letter-spacing:-.065em}
+h2{font-size:22px;letter-spacing:-.03em}
+button,input,select{font:inherit}
+button{cursor:pointer;border:0;background:#fff;color:inherit;border-radius:12px;padding:10px 14px;font-weight:600}
+button:hover{filter:brightness(.95)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #63a9ff;outline-offset:3px}
+.primary{color:white;background:var(--blue)}
+.month-nav{gap:5px;background:#fff;padding:3px;border-radius:14px}
+#month{width:130px;text-align:center;font-weight:650;font-size:14px}
+.hero{padding:32px;border-radius:26px;background:linear-gradient(115deg,#142546,#203b66 55%,#315483);color:white}
+.hero p{color:#dce8fb;font-weight:600}
+#remaining{display:block;font-size:clamp(30px,7vw,60px);letter-spacing:-.055em;margin-top:8px;overflow-wrap:anywhere}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:16px 0 32px}
+.card,.ledger{background:#fff;border:1px solid var(--border);border-radius:20px}
+.card{padding:20px;min-width:0}
+.card p{color:var(--muted);font-size:14px;font-weight:600;margin-bottom:6px}
+.card strong{font-size:clamp(17px,3.4vw,26px);letter-spacing:-.04em;overflow-wrap:anywhere}
+.ledger{padding:20px}
+.entries{list-style:none;margin:12px 0 0;padding:0}
+.entry{padding:13px 0;border-top:1px solid var(--border)}
+.entry-info{flex:1;min-width:0;overflow-wrap:anywhere}
+.entry small{display:block;color:var(--muted);margin-top:4px}
+.entry-money{font-weight:650;text-align:right;overflow-wrap:anywhere;max-width:38%}
+.income{color:#08784b}
+.edit,.secondary{background:#f0f3f8;color:#244367}
+.empty{color:var(--muted);padding:24px 0 10px}
+dialog{width:min(460px,calc(100% - 32px));border:0;border-radius:24px;padding:24px;color:inherit;box-shadow:0 24px 80px #10204444}
+dialog::backdrop{background:#13243d66}
+form{display:grid;gap:15px}
+label{display:grid;gap:6px;font-size:14px;font-weight:650}
+input,select{width:100%;padding:10px 12px;border:1px solid #cfd4de;border-radius:11px;background:white;color:inherit}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.actions{justify-content:flex-end;flex-wrap:wrap}
+.remove{margin-right:auto;color:#af2323;background:#fceeee}
+.error{color:#af2323;margin:8px 0;font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:550px){main{padding:30px 16px}.totals{gap:7px}.card{padding:10px}.hero{padding:24px}.ledger{padding:14px}.entry{gap:8px}.edit{padding:8px}.month-nav button{padding:8px}#month{width:106px}}
+main{padding-top:max(30px,env(safe-area-inset-top));padding-bottom:max(32px,env(safe-area-inset-bottom));padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+@media(min-width:551px){main{padding:60px 28px}}
+@media(max-width:550px){input,select{font-size:16px;min-width:0}.fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.month-nav button{min-height:44px;min-width:36px}dialog{max-height:calc(100dvh - 32px);overflow:auto}}
+.backups{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
+.backups button{min-height:44px}
+#offline-status,#backup-status{font-size:13px;color:var(--muted);margin-top:12px;line-height:1.5}
+
+.auth{max-width:430px;margin:0 auto;padding:48px 24px;display:grid;gap:16px}.auth h1{font-size:46px}.auth p{color:var(--muted);line-height:1.5}.auth form{background:white;padding:22px;border:1px solid var(--border);border-radius:24px}.auth img{border-radius:18px}
+.auth input{font-size:16px}.auth button{min-height:44px}.auth .error{color:#af2323}.account-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px;flex-wrap:wrap}.account-bar small{color:var(--muted);overflow-wrap:anywhere}.status{font-size:13px;color:var(--muted);margin:12px 0}.actions2{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}.actions2 button{min-height:44px}.auth .secondary{width:100%}button:disabled{opacity:.5;cursor:not-allowed} .sr{position:absolute;clip:rect(0,0,0,0)}
+</style></head><body>
+<section class="auth" id="auth">
+<img src="./icon-180.png" width="72" height="72" alt="">
+<h1>Budget Family</h1>
+<h2 id="auth-title">Sign in</h2>
+<p id="auth-description">Sign in with your authorized family email and password.</p>
+<form id="login">
+<label>Email<input id="email" type="email" autocomplete="username" required autocapitalize="none"></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+<button id="signin" class="primary" type="submit">Sign in</button>
+<button id="forgot" class="secondary" type="button">Forgot password?</button>
+</form>
+<form id="reset" hidden>
+<label>New password<input id="new-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+<label>Confirm new password<input id="new-confirm" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+<button id="reset-save" class="primary" type="submit">Set new password</button>
+</form>
+<p class="error" id="auth-error" role="alert" hidden></p>
+<p id="auth-status" role="status"></p>
+</section>
+<main id="dashboard" hidden>
+<div class="account-bar"><small id="account-label"></small><button class="secondary" id="signout">Sign out</button></div>
+<header>
+<h1>Budget</h1>
+<nav class="month-nav" aria-label="Budget month">
+<button id="prev" aria-label="Previous month">‹</button>
+<span id="month"></span>
+<button id="next" aria-label="Next month">›</button>
+</nav>
+</header>
+<section class="hero" aria-label="Monthly balance">
+<p>Left after bills and expenses</p>
+<strong id="remaining"></strong>
+</section>
+<section class="totals" aria-label="Monthly totals">
+<div class="card"><p>Salary</p><strong id="salary-total"></strong></div>
+<div class="card"><p>Bills</p><strong id="bill-total"></strong></div>
+<div class="card"><p>Expenses</p><strong id="expense-total"></strong></div>
+</section>
+<p id="storage-error" class="error" role="alert" hidden></p>
+<section class="ledger">
+<div class="section-head"><h2>Transactions</h2><button id="add" class="primary">+ Add entry</button></div>
+<p id="empty" class="empty">No entries this month. Add a salary payment, bill, or expense to get started.</p>
+<ul id="entries" class="entries"></ul>
+</section>
+<div class="backups" aria-label="Budget backups">
+<button id="export" class="secondary">Export monthly backup</button>
+<button id="import" class="secondary">Import backup to cloud</button>
+<input type="file" id="backup-file" accept=".json,application/json" hidden>
+</div>
+<p id="backup-status" role="status" hidden></p>
+<p id="offline-status" role="status">Checking connection…</p><button id="refresh" class="secondary">Sync now</button>
+</main><dialog id="entry-dialog" aria-labelledby="form-title">
+<form id="entry-form">
+<h2 id="form-title"></h2>
+<label>Type<select name="type"><option value="salary">Salary</option><option value="bill">Bill</option><option value="expense">Expense</option></select></label>
+<label>Description<input name="description" required maxlength="120" placeholder="e.g. Paycheque or groceries"></label>
+<div class="fields">
+<label>Amount (CAD)<input name="amount" type="number" inputmode="decimal" min="0.01" max="999999999.99" step="0.01" required></label>
+<label>Date<input name="date" type="date" min="0001-01-01" max="9999-12-31" required></label>
+</div>
+<p id="form-error" class="error" role="alert" hidden></p>
+<div class="actions">
+<button type="button" id="delete" class="remove">Delete</button>
+<button type="button" id="cancel" class="secondary">Cancel</button>
+<button type="submit" class="primary">Save entry</button>
+</div>
+</form>
+</dialog>
+
+<dialog id="import-dialog"><form id="import-form">
+<h2>Open encrypted backup</h2>
+<label>Original vault passphrase<input id="vault-password" type="password" required></label>
+<p id="import-error" class="error" role="alert" hidden></p>
+<div class="actions"><button type="button" class="secondary" id="cancel-import">Cancel</button><button type="submit" class="primary">Open backup</button></div>
+</form></dialog>
+<script src="./config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1"></script>
+<script src="./app.js"></script>
+</body></html>
