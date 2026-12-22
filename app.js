@@ -2,13 +2,15 @@
 const byId = (id) => document.getElementById(id);
 
 const currency = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' });
+const codeCurrency = new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD',currencyDisplay:'code'});
+const longDate=new Intl.DateTimeFormat('en-CA',{month:'long',day:'numeric',year:'numeric'});
 const monthLabel = new Intl.DateTimeFormat('en-CA', { month: 'long', year: 'numeric' });
 const dayLabel = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' });
 const labels = { salary: 'Salary', bill: 'Bill', expense: 'Expense' };
 const dialog = byId('entry-dialog');
 const form = byId('entry-form');
 const field = (name) => form.elements.namedItem(name);
-const formatMoney = (cents) => currency.format(cents / 100);
+const formatMoney = (cents) => (prefs.currency==='code'?codeCurrency:currency).format(cents / 100);
 const today = new Date();
 const selectedMonth = new Date(today.getFullYear(), today.getMonth(), 1);
 let editingId = null;
@@ -86,7 +88,7 @@ const auth=byId('auth'), dashboard=byId('dashboard'), login=byId('login'), reset
 const config=window.BUDGET_CONFIG;
 const TABLE='family_transactions';
 let api=null, user=null, busy=false, fetching=false, epoch=0, editingRevision=null, pendingImport=null, recovery=false;
-const status=(msg)=>{byId('offline-status').textContent=msg;};
+const status=(msg)=>{byId('offline-status').textContent=msg;byId('settings-sync-status').textContent=msg;};
 const msg=(id,text)=>{const el=byId(id);el.textContent=text;el.hidden=!text;};
 const syncStatus=()=>navigator.onLine?'Synced · Shared family budget':'Offline · Last loaded values only. Reconnect to make changes.';
 function controls(){
@@ -95,6 +97,7 @@ function controls(){
   for(const id of ['add','add-activity','add-baby','import','prev','next','new-goal','new-check','new-rule','new-plan','upload-receipt'])if(byId(id))byId(id).disabled=disabled;
   for(const el of document.querySelectorAll('.edit,.write,#entry-form button[type=submit],#delete,#extra-form button[type=submit]'))el.disabled=disabled;
   for(const el of document.querySelectorAll('#new-limit,#limit-rows button'))el.disabled=disabled||!limitsReady;
+  settingsControls(disabled);
 }
 function hideDashboard(){
   epoch++;user=null;entries=[];editingId=null;editingRevision=null;pendingImport=null;
@@ -128,7 +131,7 @@ async function authorize(candidate){
   const {data,error}=await api.from('family_members').select('user_id').eq('user_id',candidate.id).maybeSingle();
   if(token!==epoch||recovery||user)return;
   if(error||!data){await api.auth.signOut({scope:'local'});msg('auth-error','This account is not authorized for the family budget. Contact the administrator.');return;}
-  user=candidate;auth.hidden=true;dashboard.hidden=false;byId('account-label').textContent=candidate.email||'Family member';msg('auth-error','');login.reset();
+  user=candidate;lastActivity=Date.now();renderPrivacy();auth.hidden=true;dashboard.hidden=false;byId('account-label').textContent=candidate.email||'Family member';msg('auth-error','');login.reset();
   await load();
 }
 login.addEventListener('submit',async e=>{
@@ -163,12 +166,14 @@ async function load(){
  if(!user||fetching||(busy&&!byId('signin').disabled)||!navigator.onLine)return;
  fetching=true;controls();status('Syncing…');const token=epoch;
  try{
-  const results=await Promise.all([allRows(TABLE),...Object.values(v4Tables).map(allRows),allRows(LIMIT_TABLE).then(rows=>({rows})).catch(()=>null)]);
+  const results=await Promise.all([allRows(TABLE),...Object.values(v4Tables).map(allRows),allRows(LIMIT_TABLE).then(rows=>({rows})).catch(()=>null),allRows(PROFILE_TABLE).then(rows=>({rows})).catch(()=>null)]);
   if(token!==epoch)return;
   entries=results[0];Object.keys(v4Tables).forEach((k,i)=>v4[k]=results[i+1]);v4Ready=true;
-  const limitResult=results[results.length-1];limitsReady=!!limitResult;if(limitResult)budgetLimits=limitResult.rows;
-  render();status(syncStatus());msg('storage-error','');
- }catch{if(token===epoch){limitsReady=false;renderLimits();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync Version 4. Check that upgrade.sql completed and try Sync now.');}}
+  const limitResult=results[results.length-2];limitsReady=!!limitResult;if(limitResult)budgetLimits=limitResult.rows;
+  const profileResult=results[results.length-1];const record=profileResult?.rows.find(r=>r.id===PROFILE_ID);profileReady=!!record;if(record)familyProfile=record;
+  lastSync=new Date();byId('last-sync').textContent='Last financial sync: '+lastSync.toLocaleString('en-CA');
+  renderProfile();renderPrivacy();render();status(syncStatus());msg('storage-error','');
+ }catch{if(token===epoch){limitsReady=false;profileReady=false;renderProfile();renderLimits();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync Version 4. Check that upgrade.sql completed and try Sync now.');}}
  finally{fetching=false;controls();}
 }
 function editAllowed(){return !!user&&v4Ready&&!busy&&!fetching&&navigator.onLine;}
@@ -200,7 +205,7 @@ byId('delete').addEventListener('click',async()=>{
   if(await persist(()=>api.from(TABLE).delete().eq('id',editingId).eq('revision',editingRevision).select('id'))&&user){dialog.close();await load();}
 });
 byId('export').addEventListener('click',()=>{
-  if(!user||!v4Ready||fetching||busy)return;const payload={version:1,entries:monthEntries().map(({id,type,description,cents,date,person,category})=>({id,type,description,cents,date,person,category}))};
+  if(!user||!v4Ready||fetching||busy||prefs.privacy)return;const payload={version:1,entries:monthEntries().map(({id,type,description,cents,date,person,category})=>({id,type,description,cents,date,person,category}))};
   const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='Family-budget-'+monthKey(selectedMonth)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);msg('backup-status','Unencrypted transaction backup prepared. Goals, schedules, checklists, leave plans and receipt files are not included. Budget limits are not included. Keep it private.');
 });
 function validList(list){
@@ -220,7 +225,7 @@ async function importRows(list){
   catch{if(token===epoch)msg('backup-status','Import stopped after '+added+' confirmed entries. Sync before retrying.');}
   finally{busy=false;controls();if(token===epoch)await load();}
 }
-byId('import').addEventListener('click',()=>{if(editAllowed())byId('backup-file').click();});
+byId('import').addEventListener('click',()=>{if(editAllowed()&&!prefs.privacy)byId('backup-file').click();});
 byId('backup-file').addEventListener('change',async e=>{
   const file=e.target.files[0];e.target.value='';if(!file||!editAllowed())return;
   const token=epoch;
@@ -264,8 +269,8 @@ function chart(parent,groups){parent.replaceChildren();const max=Math.max(1,...O
 function options(select,values){select.replaceChildren(...values.map(x=>{const n=el('option',x);n.value=x;return n;}));}
 options(byId('entry-category'),categories);for(const c of categories){const n=el('option',c);n.value=c;byId('filter-category').append(n);}
 async function allRows(table){const rows=[];for(let offset=0;offset<50000;offset+=500){const {data,error}=await api.from(table).select('*').order('id',{ascending:true}).range(offset,offset+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}throw Error('Record limit reached');}
-function clearV4(){clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','home-bills','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status'])byId(id).replaceChildren();byId('receipt-file').value='';tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
-function tab(name){for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.setAttribute('aria-selected',String(active));byId('panel-'+b.dataset.tab).hidden=!active;}}
+function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','home-bills','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status'])byId(id).replaceChildren();byId('receipt-file').value='';tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
+function tab(name){activePanel=name;for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.setAttribute('aria-selected',String(active));byId('panel-'+b.dataset.tab).hidden=!active;}renderPrivacy();}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 function stats(rows){return {income:sum(rows.filter(x=>x.type==='salary')),bills:sum(rows.filter(x=>x.type==='bill'&&!isBaby(x))),expenses:sum(rows.filter(x=>x.type==='expense'&&!isBaby(x))),baby:sum(rows.filter(isBaby))};}
 function totalsForMonth(){const key=monthKey(selectedMonth),rows=monthEntries(),m=stats(rows);const transfers=sum(monthSavings());const carry=entries.filter(x=>x.date.slice(0,7)<key).reduce((a,x)=>a+signed(x),0)-sum(v4.savings.filter(x=>x.date.slice(0,7)<key));return {...m,transfers,carry,available:carry+m.income-m.bills-m.expenses-m.baby-transfers,saved:sum(v4.savings.filter(x=>x.date.slice(0,7)<=key))};}
@@ -276,16 +281,16 @@ function renderV4(){
  for(const [id,val] of Object.entries({'remaining':m.available,'salary-total':m.income,'bill-total':m.bills,'expense-total':m.expenses,'baby-total':m.baby,'savings-total':m.transfers,'saved-total':m.saved}))byId(id).textContent=formatMoney(val);
  byId('balance-explain').textContent='Opening carryover '+formatMoney(m.carry)+' · includes all recorded prior months';
  const groups={};for(const r of rows.filter(x=>x.type!=='salary')){const k=r.category==='General'?(r.type==='bill'?'Bills · General':'Expenses · General'):r.category;groups[k]=(groups[k]||0)+Number(r.cents);}chart(byId('analytics'),groups);
- byId('salary-split').textContent=['Alen','Feba','Shared'].map(p=>p+' income: '+formatMoney(sum(rows.filter(r=>r.type==='salary'&&r.person===p)))).join(' · ');
+ byId('salary-split').textContent=['Alen','Feba','Shared'].map(p=>displayPerson(p)+' income: '+formatMoney(sum(rows.filter(r=>r.type==='salary'&&r.person===p)))).join(' · ');
  const prior=new Date(selectedMonth);prior.setMonth(prior.getMonth()-1);const pm=stats(entries.filter(r=>r.date.slice(0,7)===monthKey(prior)));
  byId('previous-comparison').textContent='Spending this month: '+formatMoney(m.bills+m.expenses+m.baby)+' · Previous month: '+formatMoney(pm.bills+pm.expenses+pm.baby);
  renderActivity();renderGoals();renderBaby();renderRules();renderPlans();renderLimits();
 }
 function renderActivity(){
  if(!v4Ready)return;const q=byId('search').value.toLowerCase().trim(),type=byId('filter-type').value,person=byId('filter-person').value,category=byId('filter-category').value;
- const rows=monthEntries().filter(x=>(!q||[x.description,x.category,x.person,x.date].join(' ').toLowerCase().includes(q))&&(!type||x.type===type)&&(!person||x.person===person)&&(!category||x.category===category)).sort((a,b)=>b.date.localeCompare(a.date));
+ const rows=monthEntries().filter(x=>(!q||[x.description,x.category,x.person,displayPerson(x.person),x.date,formatDate(x.date)].join(' ').toLowerCase().includes(q))&&(!type||x.type===type)&&(!person||x.person===person)&&(!category||x.category===category)).sort((a,b)=>b.date.localeCompare(a.date));
  const out=byId('entries');out.replaceChildren();byId('empty').hidden=rows.length>0;
- for(const r of rows){const li=el('li',null,'entry'),info=el('div',null,'entry-info');info.append(el('strong',r.description),el('small',labels[r.type]+' · '+r.person+' · '+r.category+' · '+dayLabel.format(new Date(r.date+'T12:00:00'))));li.append(info,el('span',(r.type==='salary'?'+':'')+formatMoney(signed(r)),'entry-money'+(r.type==='salary'?' income':'')),button('Edit',()=>{if(editAllowed())openEntry(r);},'edit'));out.append(li);}
+ for(const r of rows){const li=el('li',null,'entry'),info=el('div',null,'entry-info');info.append(el('strong',r.description),el('small',labels[r.type]+' · '+displayPerson(r.person)+' · '+r.category+' · '+formatDate(r.date)));li.append(info,el('span',(r.type==='salary'?'+':'')+formatMoney(signed(r)),'entry-money'+(r.type==='salary'?' income':'')),button('Edit',()=>{if(editAllowed())openEntry(r);},'edit'));out.append(li);}
  controls();
 }
 for(const id of ['search','filter-type','filter-person','filter-category'])byId(id).addEventListener(id==='search'?'input':'change',renderActivity);
@@ -296,7 +301,7 @@ const moneyField=(name,label,value=0,zero=false)=>f(name,label,'number',value||z
 function editor(title,fields,save){
  if(!editAllowed())return;
  extraSave=save;byId('extra-title').textContent=title;const parent=byId('extra-fields');parent.replaceChildren();msg('extra-error','');
- for(const d of fields){const label=el('label',d.label),input=el(d.type==='select'?'select':'input');input.name=d.name;if(d.type==='select')options(input,d.options);else{input.type=d.type;input.maxLength=120;if(d.type==='date'){input.min='0001-01-01';input.max='9999-12-31';}if(d.type==='month'){input.min='0001-01';input.max='9999-12';}for(const k of ['min','max','step'])if(d[k]!=null)input[k]=d[k];}input.value=d.value??'';input.required=d.required!==false;label.append(input);parent.append(label);}byId('extra-dialog').showModal();
+ for(const d of fields){const label=el('label',d.label),input=el(d.type==='select'?'select':'input');input.name=d.name;if(d.type==='select'){options(input,d.options);if(d.name==='person')relabelPeople(input,d.options);}else{input.type=d.type;input.maxLength=120;if(d.type==='date'){input.min='0001-01-01';input.max='9999-12-31';}if(d.type==='month'){input.min='0001-01';input.max='9999-12';}for(const k of ['min','max','step'])if(d[k]!=null)input[k]=d[k];}input.value=d.value??'';input.required=d.required!==false;label.append(input);parent.append(label);}byId('extra-dialog').showModal();
 }
 byId('extra-cancel').onclick=()=>byId('extra-dialog').close();
 byId('extra-dialog').addEventListener('close',()=>{extraSave=null;byId('extra-fields').replaceChildren();});
@@ -316,7 +321,7 @@ byId('new-goal').onclick=()=>goalEditor();
 function transferEditor(g,r){editor(r?'Edit savings transfer':'Savings transfer · '+g.name,[f('direction','Type','select',r?.cents<0?'Withdraw':'Deposit',{options:['Deposit','Withdraw']}),moneyField('amount','Amount (CAD)',Math.abs(r?.cents||0)),f('date','Date','date',r?.date||selectedDate()),f('note','Note','text',r?.note||'',{required:false})],d=>{const amount=cents(d.amount)*(d.direction==='Withdraw'?-1:1);const current=sum(v4.savings.filter(x=>x.goal_id===g.id&&x.id!==r?.id));if(current+amount<0){msg('extra-error','Withdrawal exceeds the current recorded goal balance.');return;}const row={cents:amount,date:d.date,note:clean(d.note)};if(!r)row.goal_id=g.id;return saveRow(v4Tables.savings,row,r);});}
 function renderGoals(){const a=byId('goals'),h=byId('savings-history');a.replaceChildren();h.replaceChildren();if(!v4.goals.length)empty(a,'Create your first goal, such as Baby fund or Emergency fund.');
  for(const g of v4.goals){const value=sum(v4.savings.filter(x=>x.goal_id===g.id));const n=item(a,g.name,formatMoney(value)+' / '+formatMoney(g.target_cents),button('Transfer',()=>transferEditor(g)),button('Edit',()=>goalEditor(g)),button('Delete',()=>removeRow(v4Tables.goals,g,'goal')));progress(n,value,g.target_cents);}
- for(const r of monthSavings().sort((a,b)=>b.date.localeCompare(a.date))){const g=v4.goals.find(x=>x.id===r.goal_id);item(h,(r.cents>0?'Deposit · ':'Withdrawal · ')+(g?.name||'Goal'),formatMoney(Math.abs(r.cents))+' · '+r.date+(r.note?' · '+r.note:''),button('Edit',()=>g&&transferEditor(g,r)),button('Delete',()=>removeRow(v4Tables.savings,r,'transfer')));}if(!h.children.length)empty(h,'No savings transfers in this month.');
+ for(const r of monthSavings().sort((a,b)=>b.date.localeCompare(a.date))){const g=v4.goals.find(x=>x.id===r.goal_id);item(h,(r.cents>0?'Deposit · ':'Withdrawal · ')+(g?.name||'Goal'),formatMoney(Math.abs(r.cents))+' · '+formatDate(r.date)+(r.note?' · '+r.note:''),button('Edit',()=>g&&transferEditor(g,r)),button('Delete',()=>removeRow(v4Tables.savings,r,'transfer')));}if(!h.children.length)empty(h,'No savings transfers in this month.');
 }
 function checklistEditor(r){editor(r?'Edit baby item':'New baby item',[f('name','Item','text',r?.name),f('category','Category','select',r?.category||babyCats[0],{options:babyCats}),moneyField('estimate','Estimated cost (CAD)',r?.estimate_cents,true)],d=>saveRow(v4Tables.checklist,{name:clean(d.name),category:d.category,estimate_cents:cents(d.estimate),purchased:r?.purchased||false},r));}
 byId('new-check').onclick=()=>checklistEditor();
@@ -327,17 +332,17 @@ function ruleEditor(r){editor(r?'Edit recurring bill':'New monthly bill',[f('nam
 byId('new-rule').onclick=()=>ruleEditor();
 function dueDate(r){const end=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,0).getDate();return monthKey(selectedMonth)+'-'+String(Math.min(r.due_day,end)).padStart(2,'0');}
 function pay(r){const due=dueDate(r),key=monthKey(selectedMonth);editor('Record payment · '+r.name,[moneyField('amount','Actual amount (CAD)',r.cents),f('date','Payment date','date',due)],d=>mutation(()=>api.from(TABLE).insert({id:crypto.randomUUID(),type:'bill',description:r.name,cents:cents(d.amount),date:d.date,person:r.person,category:'General',recurring_id:r.id,recurring_month:key}).select('id'),{close:true,errorId:'extra-error'}));}
-function renderRules(){for(const id of ['rules','home-bills']){const out=byId(id);out.replaceChildren();const key=monthKey(selectedMonth);const list=v4.rules.filter(r=>id==='rules'||(r.active&&r.start_month<=key)).sort((a,b)=>a.due_day-b.due_day);for(const r of list){const applicable=r.active&&r.start_month<=key,paid=entries.some(x=>x.recurring_id===r.id&&x.recurring_month===key),due=dueDate(r);const detail=formatMoney(r.cents)+' · '+(paid?'Recorded paid':!applicable?'Not scheduled this month':due<dateToday()?'Overdue · '+due:'Due '+due);const actions=[];if(applicable&&!paid)actions.push(button('Record payment',()=>pay(r),'primary write'));if(id==='rules')actions.push(button('Edit',()=>ruleEditor(r)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.rules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),button('Delete schedule',()=>removeRow(v4Tables.rules,r,'bill schedule (past payments remain)')));item(out,r.name,detail,...actions);}if(!list.length)empty(out,'No scheduled bills.');}}
+function renderRules(){for(const id of ['rules','home-bills']){const out=byId(id);out.replaceChildren();const key=monthKey(selectedMonth);const list=v4.rules.filter(r=>id==='rules'||(r.active&&r.start_month<=key)).sort((a,b)=>a.due_day-b.due_day);for(const r of list){const applicable=r.active&&r.start_month<=key,paid=entries.some(x=>x.recurring_id===r.id&&x.recurring_month===key),due=dueDate(r);const detail=formatMoney(r.cents)+' · '+(paid?'Recorded paid':!applicable?'Not scheduled this month':due<dateToday()?'Overdue · '+formatDate(due):'Due '+formatDate(due));const actions=[];if(applicable&&!paid)actions.push(button('Record payment',()=>pay(r),'primary write'));if(id==='rules')actions.push(button('Edit',()=>ruleEditor(r)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.rules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),button('Delete schedule',()=>removeRow(v4Tables.rules,r,'bill schedule (past payments remain)')));item(out,r.name,detail,...actions);}if(!list.length)empty(out,'No scheduled bills.');}}
 function planEditor(r){editor(r?'Edit leave scenario':'New leave scenario',[f('name','Scenario name','text',r?.name||'Feba’s leave'),f('start','Start date','date',r?.start_date||dateToday()),f('weeks','Weeks of leave','number',r?.weeks||5,{min:1,max:104,step:1}),moneyField('normal','Normal weekly take-home pay',r?.normal_weekly_cents,true),moneyField('leave','Expected weekly leave income',r?.leave_weekly_cents,true),moneyField('other','Other weekly household income',r?.other_weekly_cents,true),moneyField('expenses','Weekly household expenses',r?.expenses_weekly_cents,true)],d=>saveRow(v4Tables.plans,{name:clean(d.name),start_date:d.start,weeks:Number(d.weeks),normal_weekly_cents:cents(d.normal),leave_weekly_cents:cents(d.leave),other_weekly_cents:cents(d.other),expenses_weekly_cents:cents(d.expenses)},r));}
 byId('new-plan').onclick=()=>planEditor();
-function renderPlans(){const out=byId('plans');out.replaceChildren();for(const r of v4.plans){const loss=(r.normal_weekly_cents-r.leave_weekly_cents)*r.weeks,remaining=(r.leave_weekly_cents+r.other_weekly_cents-r.expenses_weekly_cents)*r.weeks;const n=item(out,r.name,r.start_date+' · '+r.weeks+' weeks',button('Edit',()=>planEditor(r)),button('Delete',()=>removeRow(v4Tables.plans,r,'leave scenario')));n.append(el('p','Projected household cash remaining: '+formatMoney(remaining)),el('p','Change in pay versus normal: '+formatMoney(-loss),'muted'),el('p','Suggested shortfall reserve: '+formatMoney(Math.max(0,-remaining)),'muted'));}if(!out.children.length)empty(out,'Create a scenario to estimate your family’s cash flow during leave.');}
+function renderPlans(){const out=byId('plans');out.replaceChildren();for(const r of v4.plans){const loss=(r.normal_weekly_cents-r.leave_weekly_cents)*r.weeks,remaining=(r.leave_weekly_cents+r.other_weekly_cents-r.expenses_weekly_cents)*r.weeks;const n=item(out,r.name,formatDate(r.start_date)+' · '+r.weeks+' weeks',button('Edit',()=>planEditor(r)),button('Delete',()=>removeRow(v4Tables.plans,r,'leave scenario')));n.append(el('p','Projected household cash remaining: '+formatMoney(remaining)),el('p','Change in pay versus normal: '+formatMoney(-loss),'muted'),el('p','Suggested shortfall reserve: '+formatMoney(Math.max(0,-remaining)),'muted'));}if(!out.children.length)empty(out,'Create a scenario to estimate your family’s cash flow during leave.');}
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 byId('receipts').onclick=()=>{if(!editAllowed()||!editingId)return;receiptEntry=editingId;byId('receipt-caption').textContent=field('description').value+' · JPG, PNG, WebP, PDF · up to 10 MB';byId('receipt-dialog').showModal();loadReceipts();};
 byId('close-receipts').onclick=()=>byId('receipt-dialog').close();
 byId('receipt-dialog').addEventListener('close',()=>{receiptEntry=null;byId('receipt-file').value='';byId('receipt-list').replaceChildren();msg('receipt-status','');});
 async function loadReceipts(){const id=receiptEntry,token=epoch;if(!id||!user)return;msg('receipt-status','Loading…');try{const {data,error}=await api.storage.from(BUCKET).list(id,{limit:100,sortBy:{column:'name',order:'asc'}});if(error)throw error;if(token!==epoch||id!==receiptEntry)return;const out=byId('receipt-list');out.replaceChildren();for(const r of data){const path=id+'/'+r.name;item(out,r.name.slice(37)||'Receipt','Private file',button('Download',async()=>{if(!user)return;const t=epoch;try{const {data,error}=await api.storage.from(BUCKET).download(path);if(error)throw error;if(t===epoch&&receiptEntry===id)downloadBlob(data,r.name.slice(37)||'receipt');}catch{if(t===epoch)msg('receipt-status','Download failed.');}},'secondary'),button('Remove',async()=>{if(!editAllowed()||!confirm('Remove this receipt?'))return;busy=true;controls();try{const {error}=await api.storage.from(BUCKET).remove([path]);if(error)throw error;if(token===epoch)await loadReceipts();}catch{if(token===epoch)msg('receipt-status','Removal not confirmed.');}finally{busy=false;controls();}}));}msg('receipt-status',data.length?'':'No receipts attached.');controls();}catch{if(token===epoch)msg('receipt-status','Unable to load receipts.');}}
 byId('upload-receipt').onclick=async()=>{if(!editAllowed()||!receiptEntry)return;const file=byId('receipt-file').files[0],id=receiptEntry,token=epoch;if(!file||file.size>10485760||!['image/jpeg','image/png','image/webp','application/pdf'].includes(file.type)){msg('receipt-status','Choose a JPG, PNG, WebP or PDF under 10 MB.');return;}busy=true;controls();try{const path=id+'/'+crypto.randomUUID()+'-'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);const {error}=await api.storage.from(BUCKET).upload(path,file,{contentType:file.type,upsert:false});if(error)throw error;if(token===epoch&&receiptEntry===id){byId('receipt-file').value='';await loadReceipts();}}catch{if(token===epoch)msg('receipt-status','Upload not confirmed. Check receipt list before retrying.');}finally{busy=false;controls();}};
-byId('report').onclick=()=>{if(!user||!v4Ready||fetching||busy)return;const p=byId('print-report'),m=totalsForMonth();p.replaceChildren(el('h1','Budget Family · '+monthLabel.format(selectedMonth)),el('p','Private monthly report · CAD'),el('h2','Summary'));const values=[['Opening balance',m.carry],['Salary',m.income],['Bills',m.bills],['Other expenses',m.expenses],['Baby expenses',m.baby],['Net savings transfers',m.transfers],['Available balance',m.available],['Total saved',m.saved]];for(const [k,v] of values)p.append(el('p',k+': '+formatMoney(v)));p.append(el('h2','Transactions'));const table=el('table'),thead=el('thead'),head=el('tr');for(const k of ['Date','Description','Person','Category','Amount'])head.append(el('th',k));thead.append(head);table.append(thead);const tbody=el('tbody');for(const r of monthEntries().sort((a,b)=>a.date.localeCompare(b.date))){const row=el('tr');for(const x of [r.date,r.description,r.person,r.category,formatMoney(signed(r))])row.append(el('td',x));tbody.append(row);}table.append(tbody);p.append(table,el('h2','Savings transfers'));for(const r of monthSavings())p.append(el('p',r.date+' · '+(v4.goals.find(g=>g.id===r.goal_id)?.name||'Goal')+' · '+formatMoney(r.cents)));appendLimitsReport(p);window.print();};
+byId('report').onclick=()=>{if(!user||!v4Ready||fetching||busy||prefs.privacy)return;const p=byId('print-report'),m=totalsForMonth();p.replaceChildren(el('h1','Budget Family · '+monthLabel.format(selectedMonth)),el('p','Private monthly report · CAD'),el('h2','Summary'));const values=[['Opening balance',m.carry],['Salary',m.income],['Bills',m.bills],['Other expenses',m.expenses],['Baby expenses',m.baby],['Net savings transfers',m.transfers],['Available balance',m.available],['Total saved',m.saved]];for(const [k,v] of values)p.append(el('p',k+': '+formatMoney(v)));p.append(el('h2','Transactions'));const table=el('table'),thead=el('thead'),head=el('tr');for(const k of ['Date','Description','Person','Category','Amount'])head.append(el('th',k));thead.append(head);table.append(thead);const tbody=el('tbody');for(const r of monthEntries().sort((a,b)=>a.date.localeCompare(b.date))){const row=el('tr');for(const x of [formatDate(r.date),r.description,displayPerson(r.person),r.category,formatMoney(signed(r))])row.append(el('td',x));tbody.append(row);}table.append(tbody);p.append(table,el('h2','Savings transfers'));for(const r of monthSavings())p.append(el('p',formatDate(r.date)+' · '+(v4.goals.find(g=>g.id===r.goal_id)?.name||'Goal')+' · '+formatMoney(r.cents)));appendLimitsReport(p);window.print();};
 window.addEventListener('afterprint',()=>byId('print-report').replaceChildren());
 // Version 5.1: separate monthly, shared spending limits. No transaction writes.
 const LIMIT_TABLE='family_budget_limits';
@@ -347,7 +352,7 @@ const monthLimits=()=>budgetLimits.filter(r=>r.month===monthKey(selectedMonth));
 function limitActual(rows,category){return sum(rows.filter(r=>r.type!=='salary'&&budgetCategory(r)===category));}
 function limitMetrics(r,rows=monthEntries()){
  const cap=Number(r.limit_cents),spent=limitActual(rows,r.category),remaining=cap-spent;
- const state=spent>cap?'over':spent===cap?'full':spent*5>=cap*4?'near':'ok';
+ const state=spent>cap?'over':spent===cap?'full':spent*100>=cap*warningThreshold()?'near':'ok';
  return {cap,spent,remaining,state,percent:Math.round(spent/cap*100)};
 }
 function limitLabel(m){return m.state==='over'?formatMoney(-m.remaining)+' over budget':m.state==='full'?'Limit reached':formatMoney(m.remaining)+' remaining'+(m.state==='near'?' · Approaching limit':'');}
@@ -367,7 +372,7 @@ function limitSummary(out,list,rows){
  const unbudgeted=sum(rows.filter(r=>r.type!=='salary'&&!included.has(budgetCategory(r))));
  if(unbudgeted)box.append(el('p','Unbudgeted spending: '+formatMoney(unbudgeted),'note'));
  if(over||near)box.append(el('p',[over?over+' over budget':'',near?near+' near or at limit':''].filter(Boolean).join(' · '),'limit-alert'));
- else box.append(el('p','All limits below 80%','limit-status'));
+ else box.append(el('p','All limits below '+warningThreshold()+'%','limit-status'));
  out.append(box);
 }
 function renderLimits(){
@@ -403,6 +408,137 @@ function appendLimitsReport(p){
  const list=monthLimits();if(!list.length)p.append(el('p','No limits set for this month.'));
  for(const r of list){const m=limitMetrics(r);p.append(el('p',r.category+': '+formatMoney(m.spent)+' / '+formatMoney(m.cap)+' · '+limitLabel(m)));}
 }
+// Version 5.2: shared profile and device-local presentation preferences.
+const PROFILE_TABLE='family_profile';
+const PROFILE_ID='00000000-0000-4000-8000-000000000052';
+const profileDefaults={family_name:'Family Budget',alen_name:'Alen',feba_name:'Feba',household_note:'',avatar:'',warning_percent:80};
+let profileDraft=null,familyProfile=null,profileReady=false,profileProcessing=false,lastSync=null,activePanel='home',lastActivity=Date.now();
+const prefs={currency:'symbol',date:'short',privacy:false,lock:'0'};
+try{
+ const stored=JSON.parse(localStorage.getItem('budget-family-device-v52')||'{}')||{};
+ if(['symbol','code'].includes(stored.currency))prefs.currency=stored.currency;
+ if(['short','long','iso'].includes(stored.date))prefs.date=stored.date;
+ prefs.privacy=stored.privacy===true;
+ if(['0','1','5','10','15','30'].includes(stored.lock))prefs.lock=stored.lock;
+}catch{}
+const savePrefs=()=>{try{localStorage.setItem('budget-family-device-v52',JSON.stringify(prefs));}catch{}};
+const currentProfile=()=>familyProfile||profileDefaults;
+const warningThreshold=()=>Number(currentProfile().warning_percent)||80;
+const displayPerson=person=>person==='Alen'?currentProfile().alen_name:person==='Feba'?currentProfile().feba_name:person;
+function formatDate(value){
+ if(!value)return '';
+ if(prefs.date==='iso')return value;
+ const date=new Date(value+'T12:00:00');
+ return (prefs.date==='long'?longDate:dayLabel).format(date);
+}
+function relabelPeople(select,values){
+ if(!select?.options)return;
+ values.forEach((v,i)=>{const o=select.options[i];if(o&&v){o.value=v;o.textContent=displayPerson(v);}});
+}
+function renderProfile(){
+ const p=currentProfile(),names=p.alen_name+' & '+p.feba_name;
+ const avatar=typeof p.avatar==='string'&&p.avatar.length<=100000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.avatar)?p.avatar:'./icon-180.png';
+ for(const id of ['family-brand-title','profile-title'])byId(id).textContent=p.family_name;
+ for(const id of ['family-brand-names','profile-names'])byId(id).textContent=names;
+ for(const id of ['family-brand-avatar','profile-avatar'])byId(id).src=avatar;
+ byId('profile-email').textContent=user?.email||'';
+ msg('profile-note',p.household_note);
+ byId('profile-status').textContent=profileReady?'Shared profile · synced with your family':user?'Profile unavailable or not yet synced. Run the 5.2 upgrade and sync.':'';
+ byId('pref-warning').textContent=warningThreshold()+'%';
+ relabelPeople(field('person'),['Shared','Alen','Feba']);
+ relabelPeople(byId('filter-person'),['','Shared','Alen','Feba']);
+}
+function renderPrivacy(){
+ dashboard.dataset.private=String(!!user&&prefs.privacy);
+ byId('privacy-cover').hidden=!user||!prefs.privacy||activePanel==='settings';
+ byId('pref-privacy').checked=prefs.privacy;
+ if(prefs.privacy)byId('print-report').replaceChildren();
+}
+function clearSettings(){
+ familyProfile=null;profileDraft=null;profileReady=false;profileProcessing=false;lastSync=null;
+ renderProfile();byId('profile-form').reset();msg('profile-error','');msg('settings-security-status','');
+ byId('last-sync').textContent='No sync this session.';byId('settings-sync-status').textContent='';
+}
+function settingsControls(disabled){
+ for(const id of ['edit-profile','pref-warning','profile-save'])byId(id).disabled=disabled||!profileReady||profileProcessing;
+ byId('settings-reset').disabled=!user||busy||!navigator.onLine;
+ byId('settings-sync').disabled=byId('refresh').disabled;
+ for(const [id,original] of [['settings-export','export'],['settings-import','import'],['settings-report','report']]){
+   byId(id).disabled=!user||!v4Ready||busy||fetching||prefs.privacy||(original==='import'&&disabled);
+ }
+}
+byId('pref-currency').value=prefs.currency;
+byId('pref-date').value=prefs.date;
+byId('pref-lock').value=prefs.lock;
+for(const [id,key] of [['pref-currency','currency'],['pref-date','date'],['pref-lock','lock']]){
+ byId(id).onchange=()=>{prefs[key]=byId(id).value;savePrefs();lastActivity=Date.now();render();};
+}
+byId('pref-privacy').onchange=()=>{prefs.privacy=byId('pref-privacy').checked;savePrefs();renderPrivacy();controls();};
+byId('privacy-reveal').onclick=()=>{prefs.privacy=false;savePrefs();renderPrivacy();controls();};
+byId('edit-profile').onclick=()=>{
+ if(!profileReady||!editAllowed()||profileProcessing)return;
+ const p=currentProfile();profileDraft={...p};
+ for(const [id,key] of [['profile-family-input','family_name'],['profile-alen-input','alen_name'],['profile-feba-input','feba_name'],['profile-note-input','household_note']])byId(id).value=p[key];
+ byId('profile-photo-input').value='';byId('profile-remove-photo').checked=false;msg('profile-error','');byId('profile-dialog').showModal();
+};
+byId('profile-cancel').onclick=()=>byId('profile-dialog').close();
+async function resizeProfilePhoto(file){
+ if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10485760)throw Error('Choose a JPG, PNG or WebP under 10 MB.');
+ const url=URL.createObjectURL(file);
+ try{
+  const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('Could not read this photo.'));img.src=url;});
+  if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>40000000)throw Error('Choose a smaller photo.');
+  const canvas=el('canvas');canvas.width=canvas.height=256;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#24211d';ctx.fillRect(0,0,256,256);
+  const size=Math.min(img.naturalWidth,img.naturalHeight);
+  ctx.drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,256,256);
+  const result=canvas.toDataURL('image/jpeg',.8);
+  if(result.length>100000||!result.startsWith('data:image/jpeg;base64,'))throw Error('Photo could not be resized. Choose another image.');
+  return result;
+ }finally{URL.revokeObjectURL(url);}
+}
+byId('profile-form').onsubmit=async e=>{
+ e.preventDefault();if(!profileReady||!editAllowed()||profileProcessing)return;
+ const token=epoch,p=profileDraft;if(!p)return;
+ const row={family_name:clean(byId('profile-family-input').value),alen_name:clean(byId('profile-alen-input').value),feba_name:clean(byId('profile-feba-input').value),household_note:clean(byId('profile-note-input').value),avatar:p.avatar};
+ if(!row.family_name||!row.alen_name||!row.feba_name||row.family_name.length>60||row.alen_name.length>30||row.feba_name.length>30||row.household_note.length>160)return msg('profile-error','Check the profile names and note.');
+ const photo=byId('profile-photo-input').files[0],remove=byId('profile-remove-photo').checked;
+ if(photo&&remove)return msg('profile-error','Choose a new photo or remove the current photo, not both.');
+ profileProcessing=true;controls();msg('profile-error','');
+ try{
+  if(remove)row.avatar='';else if(photo)row.avatar=await resizeProfilePhoto(photo);
+  if(token!==epoch||!byId('profile-dialog').open||!editAllowed())return;
+  const ok=await mutation(()=>api.from(PROFILE_TABLE).update(row).eq('id',p.id).eq('revision',p.revision).select('id'),{errorId:'profile-error'});
+  if(ok&&token===epoch){byId('profile-dialog').close();byId('profile-form').reset();}
+ }catch(e){if(token===epoch)msg('profile-error',e.message||'Could not prepare the photo.');}
+ finally{if(token===epoch){profileProcessing=false;controls();}}
+};
+byId('pref-warning').onclick=()=>{
+ if(!profileReady||!editAllowed())return;
+ const p=familyProfile;
+ editor('Budget warning threshold',[f('threshold','Warn when spending reaches (%)','number',warningThreshold(),{min:50,max:99,step:1})],d=>{
+  const threshold=Number(d.threshold);if(!Number.isInteger(threshold)||threshold<50||threshold>99)return msg('extra-error','Choose a whole percentage from 50 to 99.');
+  return saveRow(PROFILE_TABLE,{warning_percent:threshold},p);
+ });
+};
+byId('settings-reset').onclick=async()=>{
+ if(!user?.email||!navigator.onLine||!confirm('Send a password reset link to your shared family email? A password change affects both family members.'))return;
+ const token=epoch,email=user.email;byId('settings-reset').disabled=true;msg('settings-security-status','Requesting reset link…');
+ try{const {error}=await api.auth.resetPasswordForEmail(email,{redirectTo:new URL('./',location.href).href});if(error)throw error;if(token===epoch)msg('settings-security-status','Reset requested. Check your shared inbox if email delivery is configured.');}
+ catch{if(token===epoch)msg('settings-security-status','Could not request reset. Try again later.');}
+ finally{controls();}
+};
+byId('settings-signout').onclick=()=>byId('signout').click();
+byId('settings-sync').onclick=()=>load();
+for(const [id,original] of [['settings-export','export'],['settings-import','import'],['settings-report','report']])byId(id).onclick=()=>{if(!prefs.privacy)byId(original).click();};
+function checkIdle(){
+ if(user&&Number(prefs.lock)>0&&Date.now()-lastActivity>=Number(prefs.lock)*60000){byId('signout').click();return true;}
+ return false;
+}
+for(const event of ['pointerdown','keydown','touchstart','scroll'])document.addEventListener(event,()=>{if(!checkIdle())lastActivity=Date.now();},{passive:true,capture:true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkIdle();});
+setInterval(checkIdle,5000);
+
 clearV4();
 
 start();

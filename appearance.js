@@ -3,25 +3,32 @@
 (() => {
  const key = 'budget-family-appearance-v5';
  let theme = 'dark';
- try { if (localStorage.getItem(key) === 'light') theme = 'light'; } catch {}
+ try { if (['light','dark','system'].includes(localStorage.getItem(key))) theme = localStorage.getItem(key); } catch {}
+ const system=window.matchMedia('(prefers-color-scheme: light)');
+ const preference=document.getElementById('pref-theme');
+ const effective=()=>theme==='system'?(system.matches?'light':'dark'):theme;
  const toggles = [...document.querySelectorAll('[data-appearance]')];
  const themeMeta = document.querySelector('meta[name="theme-color"]');
  function apply() {
-   document.documentElement.dataset.theme = theme;
-   if (themeMeta) themeMeta.content = theme === 'light' ? '#f4f1ea' : '#101010';
+   const actual=effective();
+   if(preference)preference.value=theme;
+   document.documentElement.dataset.theme = actual;
+   if (themeMeta) themeMeta.content = actual === 'light' ? '#f4f1ea' : '#101010';
    for (const button of toggles) {
-     const label = theme === 'light' ? 'Dark' : 'Light';
+     const label = actual === 'light' ? 'Dark' : 'Light';
      button.setAttribute('aria-label', 'Switch to ' + label.toLowerCase() + ' theme');
      button.querySelector('.appearance-label').textContent = label;
-     button.querySelector('[data-sun]').toggleAttribute('hidden',theme === 'light');
-     button.querySelector('[data-moon]').toggleAttribute('hidden',theme !== 'light');
+     button.querySelector('[data-sun]').toggleAttribute('hidden',actual === 'light');
+     button.querySelector('[data-moon]').toggleAttribute('hidden',actual !== 'light');
    }
  }
  for (const button of toggles) button.addEventListener('click', () => {
-   theme = theme === 'dark' ? 'light' : 'dark';
+   theme = effective() === 'dark' ? 'light' : 'dark';
    try { localStorage.setItem(key, theme); } catch {}
    apply();
  });
+ if(preference)preference.addEventListener('change',()=>{theme=preference.value;try{localStorage.setItem(key,theme);}catch{}apply();});
+ system.addEventListener('change',()=>{if(theme==='system')apply();});
  apply();
 
  const more = document.querySelector('.tabs .more');
