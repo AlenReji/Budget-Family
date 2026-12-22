@@ -33,7 +33,7 @@
 
  const more = document.querySelector('.tabs .more');
  const summary = more.querySelector('summary');
- const tabs = [...document.querySelectorAll('.tabs [data-tab]')];
+ const tabs = [...document.querySelectorAll('[data-tab]')];
  function syncNav() {
    for (const b of tabs) {
      if (b.getAttribute('aria-selected') === 'true') b.setAttribute('aria-current','page');

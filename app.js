@@ -101,7 +101,7 @@ function controls(){
 }
 function hideDashboard(){
   epoch++;user=null;entries=[];editingId=null;editingRevision=null;pendingImport=null;
-  clearV4();dashboard.hidden=true;auth.hidden=false;byId('account-label').textContent='';
+  clearV4();dashboard.hidden=true;auth.hidden=false;
   byId('entries').replaceChildren();for(const id of ['remaining','salary-total','bill-total','expense-total'])byId(id).textContent='';
   for(const d of document.querySelectorAll('dialog'))if(d.open)d.close();
   form.reset();byId('import-form').reset();msg('backup-status','');msg('storage-error','');controls();
@@ -131,7 +131,7 @@ async function authorize(candidate){
   const {data,error}=await api.from('family_members').select('user_id').eq('user_id',candidate.id).maybeSingle();
   if(token!==epoch||recovery||user)return;
   if(error||!data){await api.auth.signOut({scope:'local'});msg('auth-error','This account is not authorized for the family budget. Contact the administrator.');return;}
-  user=candidate;lastActivity=Date.now();renderPrivacy();auth.hidden=true;dashboard.hidden=false;byId('account-label').textContent=candidate.email||'Family member';msg('auth-error','');login.reset();
+  user=candidate;lastActivity=Date.now();renderPrivacy();auth.hidden=true;dashboard.hidden=false;msg('auth-error','');login.reset();
   await load();
 }
 login.addEventListener('submit',async e=>{
