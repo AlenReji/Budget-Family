@@ -66,6 +66,24 @@ main{padding-top:max(30px,env(safe-area-inset-top));padding-bottom:max(32px,env(
 
 .auth{max-width:430px;margin:0 auto;padding:48px 24px;display:grid;gap:16px}.auth h1{font-size:46px}.auth p{color:var(--muted);line-height:1.5}.auth form{background:white;padding:22px;border:1px solid var(--border);border-radius:24px}.auth img{border-radius:18px}
 .auth input{font-size:16px}.auth button{min-height:44px}.auth .error{color:#af2323}.account-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px;flex-wrap:wrap}.account-bar small{color:var(--muted);overflow-wrap:anywhere}.status{font-size:13px;color:var(--muted);margin:12px 0}.actions2{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}.actions2 button{min-height:44px}.auth .secondary{width:100%}button:disabled{opacity:.5;cursor:not-allowed} .sr{position:absolute;clip:rect(0,0,0,0)}
+
+:root{color-scheme:light dark;--surface:#fff;--soft:#f0f3f8;--blue:#1264d8;--ink:#244367}
+body{background:inherit}.card,.ledger,.auth form,.month-nav,button,input,select,dialog{background:var(--surface)}
+.secondary,.edit{background:var(--soft);color:var(--ink)}.primary{background:var(--blue);color:white}
+main{max-width:1050px}.account-bar{margin-bottom:10px}.eyebrow{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.tabs{display:flex;gap:5px;overflow-x:auto;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:16px;margin:0 0 20px}
+.tabs button{flex:1;white-space:nowrap;min-height:44px;color:var(--muted)}.tabs button[aria-selected=true]{background:var(--blue);color:#fff}
+.panel{display:grid;gap:16px}.panel .ledger{margin:0}.totals{grid-template-columns:repeat(3,minmax(0,1fr));margin:0;gap:10px}
+.hero .small{font-size:13px;margin-top:12px;font-weight:400}.balance-detail{display:flex;gap:16px;flex-wrap:wrap}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin:14px 0}
+.muted,.note{font-size:13px;color:var(--muted);line-height:1.45}.note{margin:12px 0}
+.item{padding:15px 0;border-top:1px solid var(--border);display:grid;gap:9px}.item:first-child{border-top:0}.item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.item-head strong{overflow-wrap:anywhere}.item-actions{display:flex;gap:6px;flex-wrap:wrap}.item-actions button{min-height:40px}
+.progress{height:9px;border-radius:8px;background:var(--soft);overflow:hidden}.progress span{display:block;height:100%;background:#37a77c;border-radius:8px}.barline{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0}.barline .progress{grid-column:1/-1}.barline .progress span{background:#5287d5}
+.badge{font-size:12px;color:var(--muted);font-weight:600}.check{display:flex;gap:10px;align-items:center}.check input{width:20px;height:20px}.receipt-list{display:grid;gap:8px}.receipt-list .item{grid-template-columns:1fr auto}.footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:20px}
+#family-error{padding:13px;border-radius:12px;background:#fceeee;color:#9b2222}.print-only{display:none}
+@media(max-width:600px){main{padding-top:max(20px,env(safe-area-inset-top))}header{gap:8px;margin-bottom:18px}h1{font-size:36px}.totals{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:14px}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.tabs button{padding:10px 12px}.entry{flex-wrap:wrap}.entry-info{flex-basis:46%}.entry-money{max-width:none}.ledger{padding:15px}}
+@media(prefers-color-scheme:dark){:root{background:#131519;color:#f2f4fa;--muted:#adb3c1;--border:#30343e;--surface:#1d2027;--soft:#2a303b;--ink:#b7d3f6;--blue:#246bd3}.income{color:#69d3a4}.error,.auth .error{color:#ff9d9d}input,select{border-color:#414754}.remove{background:#482d35;color:#ffb9b9}}
+@media print{body{background:#fff!important;color:#111!important}main,main[hidden]{display:none!important}.auth,dialog{display:none!important}.print-only{display:block!important;font:12pt Arial;color:#111; padding:20px}.print-only h1{font-size:24pt}.print-only table{border-collapse:collapse;width:100%;font-size:10pt}.print-only td,.print-only th{border-bottom:1px solid #ccc;padding:6px;text-align:left}.print-only tr{break-inside:avoid}.print-only h2{margin-top:20px}}
 </style></head><body>
 <section class="auth" id="auth">
 <img src="./icon-180.png" width="72" height="72" alt="">
@@ -88,46 +106,33 @@ main{padding-top:max(30px,env(safe-area-inset-top));padding-bottom:max(32px,env(
 </section>
 <main id="dashboard" hidden>
 <div class="account-bar"><small id="account-label"></small><button class="secondary" id="signout">Sign out</button></div>
-<header>
-<h1>Budget</h1>
-<nav class="month-nav" aria-label="Budget month">
-<button id="prev" aria-label="Previous month">‹</button>
-<span id="month"></span>
-<button id="next" aria-label="Next month">›</button>
-</nav>
-</header>
-<section class="hero" aria-label="Monthly balance">
-<p>Left after bills and expenses</p>
-<strong id="remaining"></strong>
-</section>
-<section class="totals" aria-label="Monthly totals">
-<div class="card"><p>Salary</p><strong id="salary-total"></strong></div>
-<div class="card"><p>Bills</p><strong id="bill-total"></strong></div>
-<div class="card"><p>Expenses</p><strong id="expense-total"></strong></div>
-</section>
-<p id="storage-error" class="error" role="alert" hidden></p>
-<section class="ledger">
-<div class="section-head"><h2>Transactions</h2><button id="add" class="primary">+ Add entry</button></div>
-<p id="empty" class="empty">No entries this month. Add a salary payment, bill, or expense to get started.</p>
-<ul id="entries" class="entries"></ul>
-</section>
-<div class="backups" aria-label="Budget backups">
-<button id="export" class="secondary">Export monthly backup</button>
-<button id="import" class="secondary">Import backup to cloud</button>
-<input type="file" id="backup-file" accept=".json,application/json" hidden>
+<header><div><div class="eyebrow">Alen &amp; Feba</div><h1>Family Budget</h1></div>
+<nav class="month-nav" aria-label="Budget month"><button id="prev" aria-label="Previous month">‹</button><span id="month"></span><button id="next" aria-label="Next month">›</button></nav></header>
+<nav class="tabs" aria-label="Budget sections"><button data-tab="home" aria-selected="true">Overview</button><button data-tab="activity">Activity</button><button data-tab="savings">Savings</button><button data-tab="baby">Baby</button><button data-tab="bills">Bills</button><button data-tab="plan">Leave plan</button></nav>
+<p id="storage-error" class="error" role="alert" hidden></p><p id="family-error" role="alert" hidden></p>
+<div id="panel-home" class="panel">
+<section class="hero"><p>Available balance</p><strong id="remaining"></strong><p class="small" id="balance-explain"></p></section>
+<section class="totals"><div class="card"><p>Salary</p><strong id="salary-total"></strong></div><div class="card"><p>Bills</p><strong id="bill-total"></strong></div><div class="card"><p>Other expenses</p><strong id="expense-total"></strong></div><div class="card"><p>Baby expenses</p><strong id="baby-total"></strong></div><div class="card"><p>Net savings transfers</p><strong id="savings-total"></strong></div><div class="card"><p>Total saved to month end</p><strong id="saved-total"></strong></div></section>
+<section class="ledger"><div class="section-head"><h2>Monthly spending</h2><button id="add" class="primary">+ Add entry</button></div><div id="analytics"></div><p class="note" id="salary-split"></p><p class="note" id="previous-comparison"></p></section>
+<section class="ledger"><h2>Upcoming payments</h2><p class="note">Selected month · record payments when actually paid.</p><div id="home-bills"></div></section>
 </div>
-<p id="backup-status" role="status" hidden></p>
-<p id="offline-status" role="status">Checking connection…</p><button id="refresh" class="secondary">Sync now</button>
+<div id="panel-activity" class="panel" hidden><section class="ledger"><div class="section-head"><h2>Transactions</h2><button id="add-activity" class="primary">+ Add entry</button></div><div class="filters"><input id="search" type="search" placeholder="Search transactions" aria-label="Search transactions"><select id="filter-type" aria-label="Filter transaction type"><option value="">All types</option><option value="salary">Salary</option><option value="bill">Bill</option><option value="expense">Expense</option></select><select id="filter-person" aria-label="Filter person"><option value="">Everyone</option><option>Shared</option><option>Alen</option><option>Feba</option></select><select id="filter-category" aria-label="Filter category"><option value="">All categories</option></select></div><p id="empty" class="empty">No matching transactions.</p><ul id="entries" class="entries"></ul></section></div>
+<div id="panel-savings" class="panel" hidden><section class="ledger"><div class="section-head"><h2>Savings goals</h2><button id="new-goal" class="primary">+ Goal</button></div><p class="note">Transfers reduce available cash; withdrawals increase it. They are not expenses or income.</p><div id="goals"></div></section><section class="ledger"><h2>Transfer history · selected month</h2><div id="savings-history"></div></section></div>
+<div id="panel-baby" class="panel" hidden><section class="ledger"><div class="section-head"><h2>Baby spending</h2><button id="add-baby" class="primary">+ Expense</button></div><p class="note">Actual baby transactions for this month.</p><div id="baby-spend"></div></section><section class="ledger"><div class="section-head"><h2>Shopping checklist</h2><button id="new-check" class="primary">+ Item</button></div><p id="check-summary" class="note"></p><div id="checklist"></div><p class="note">Checking off an item does not record an expense. Add the actual purchase separately.</p></section></div>
+<div id="panel-bills" class="panel" hidden><section class="ledger"><div class="section-head"><h2>Monthly bills</h2><button id="new-rule" class="primary">+ Bill</button></div><p class="note">Recurring schedules are reminders, not automatic charges. A payment becomes an expense only when you record it.</p><div id="rules"></div></section></div>
+<div id="panel-plan" class="panel" hidden><section class="ledger"><div class="section-head"><h2>Maternity &amp; parental leave</h2><button id="new-plan" class="primary">+ Plan</button></div><p class="note">Use your own estimated weekly take-home pay and benefits. This is a cash-flow scenario, not an eligibility or benefit calculation.</p><div id="plans"></div></section></div>
+<div class="footer"><p id="offline-status" role="status">Checking connection…</p><button id="refresh" class="secondary">Sync now</button></div>
+<div class="backups"><button id="report" class="secondary">Print / Save PDF report</button><button id="export" class="secondary">Export monthly backup</button><button id="import" class="secondary">Import backup to cloud</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div><p id="backup-status" role="status" hidden></p>
 </main><dialog id="entry-dialog" aria-labelledby="form-title">
 <form id="entry-form">
 <h2 id="form-title"></h2>
 <label>Type<select name="type"><option value="salary">Salary</option><option value="bill">Bill</option><option value="expense">Expense</option></select></label>
-<label>Description<input name="description" required maxlength="120" placeholder="e.g. Paycheque or groceries"></label>
+<div class="fields"><label>Person<select name="person"><option>Shared</option><option>Alen</option><option>Feba</option></select></label><label>Category<select name="category" id="entry-category"></select></label></div><label>Description<input name="description" required maxlength="120" placeholder="e.g. Paycheque or groceries"></label>
 <div class="fields">
 <label>Amount (CAD)<input name="amount" type="number" inputmode="decimal" min="0.01" max="999999999.99" step="0.01" required></label>
 <label>Date<input name="date" type="date" min="0001-01-01" max="9999-12-31" required></label>
 </div>
-<p id="form-error" class="error" role="alert" hidden></p>
+<button type="button" class="secondary" id="receipts" hidden>Manage receipts</button><p id="form-error" class="error" role="alert" hidden></p>
 <div class="actions">
 <button type="button" id="delete" class="remove">Delete</button>
 <button type="button" id="cancel" class="secondary">Cancel</button>
@@ -142,6 +147,9 @@ main{padding-top:max(30px,env(safe-area-inset-top));padding-bottom:max(32px,env(
 <p id="import-error" class="error" role="alert" hidden></p>
 <div class="actions"><button type="button" class="secondary" id="cancel-import">Cancel</button><button type="submit" class="primary">Open backup</button></div>
 </form></dialog>
+<dialog id="extra-dialog"><form id="extra-form"><h2 id="extra-title"></h2><div id="extra-fields" style="display:grid;gap:12px"></div><p id="extra-error" class="error" hidden></p><div class="actions"><button type="button" id="extra-cancel" class="secondary">Cancel</button><button class="primary" type="submit">Save</button></div></form></dialog>
+<dialog id="receipt-dialog"><h2>Private receipts</h2><p class="note" id="receipt-caption"></p><input id="receipt-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><button id="upload-receipt" class="primary">Upload receipt</button><p id="receipt-status" class="note" role="status"></p><div id="receipt-list"></div><button id="close-receipts" class="secondary">Done</button></dialog>
+<section id="print-report" class="print-only"></section>
 <script src="./config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1"></script>
 <script src="./app.js"></script>
