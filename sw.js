@@ -1,4 +1,4 @@
-const CACHE='budget-family-shell-'+self.registration.scope+'-v552-clean-analytics-1';
+const CACHE='budget-family-shell-'+self.registration.scope+'-v553-payment-dates-1';
 const FILES=['./','./index.html','./app.js','./appearance.js','./config.js','./manifest.webmanifest','./icon-180.png','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(FILES.map(url=>new Request(url,{cache:'reload'})));await self.skipWaiting();})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('budget-family-shell-'+self.registration.scope+'-')&&k!==CACHE)await caches.delete(k);await self.clients.claim();})()));
