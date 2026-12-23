@@ -286,9 +286,35 @@ function chart(parent,groups){parent.replaceChildren();const max=Math.max(1,...O
 function options(select,values){select.replaceChildren(...values.map(x=>{const n=el('option',x);n.value=x;return n;}));}
 options(byId('entry-category'),categories);for(const c of categories){const n=el('option',c);n.value=c;byId('filter-category').append(n);}
 async function allRows(table){const rows=[];for(let offset=0;offset<50000;offset+=500){const {data,error}=await api.from(table).select('*').order('id',{ascending:true}).range(offset,offset+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}throw Error('Record limit reached');}
-function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[],salaryRules:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','home-bills','salary-rules','home-income','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
+function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[],salaryRules:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','salary-rules','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';setRecurringTab('bills');tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
 function tab(name){activePanel=name;for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.setAttribute('aria-selected',String(active));byId('panel-'+b.dataset.tab).hidden=!active;}renderPrivacy();}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+// Local presentation state; changing tabs never modifies schedule data.
+const recurringTabs=['bills','income'];
+let currentRecurringTab='bills';
+function setRecurringTab(name,scroll=false){
+ if(!recurringTabs.includes(name))return;
+ const changed=currentRecurringTab!==name;
+ currentRecurringTab=name;
+ for(const id of recurringTabs){
+  const button=byId('recurring-tab-'+id),active=id===name;
+  button.setAttribute('aria-selected',String(active));
+  button.tabIndex=active?0:-1;
+  byId('recurring-view-'+id).hidden=!active;
+ }
+ if(scroll&&changed)window.scrollTo({top:0,behavior:'auto'});
+}
+for(const name of recurringTabs){
+ const b=byId('recurring-tab-'+name);
+ b.onclick=()=>setRecurringTab(name,true);
+ b.addEventListener('keydown',e=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+  e.preventDefault();
+  const next=e.key==='Home'?'bills':e.key==='End'?'income':name==='bills'?'income':'bills';
+  setRecurringTab(next,true);byId('recurring-tab-'+next).focus({preventScroll:true});
+ });
+}
+
 function stats(rows){return {income:sum(rows.filter(x=>x.type==='salary')),bills:sum(rows.filter(x=>x.type==='bill'&&!isBaby(x))),expenses:sum(rows.filter(x=>x.type==='expense'&&!isBaby(x))),baby:sum(rows.filter(isBaby))};}
 function totalsForMonth(){const key=monthKey(selectedMonth),rows=monthEntries(),m=stats(rows);const transfers=sum(monthSavings());const carry=entries.filter(x=>x.date.slice(0,7)<key).reduce((a,x)=>a+signed(x),0)-sum(v4.savings.filter(x=>x.date.slice(0,7)<key));return {...m,transfers,carry,available:carry+m.income-m.bills-m.expenses-m.baby-transfers,saved:sum(v4.savings.filter(x=>x.date.slice(0,7)<=key))};}
 function renderV4(){
@@ -437,11 +463,10 @@ function pay(r){
 }
 function renderRules(){
  renderSalaryRules();
- const list=scheduledBills(),pending=list.filter(x=>billState(x)!=='Paid'),out=byId('rules'),up=byId('home-bills');
- out.replaceChildren();up.replaceChildren();
+ const list=scheduledBills(),pending=list.filter(x=>billState(x)!=='Paid'),out=byId('rules');
+ out.replaceChildren();
  const summary=formatMoney(sum(list))+' total · '+formatMoney(sum(pending))+' remaining · '+pending.length+' unpaid';
- for(const parent of [out,up])if(list.length)parent.append(el('p',summary,'note'));
- for(const r of list){const state=billState(r);item(up,r.name,formatMoney(r.cents)+' · '+formatDate(r.due)+' · '+state,...(state==='Paid'?[]:[button('Record payment',()=>pay(r),'primary write')]));}
+ if(list.length)out.append(el('p',summary,'note'));
  for(const r of v4.rules.slice().sort((a,b)=>a.name.localeCompare(b.name))){
   const rows=list.filter(x=>x.id===r.id);
   const n=item(out,r.name,formatMoney(r.cents)+' per payment · '+frequencyLabels[frequency(r)]+(r.active?'':' · Paused')+(r.end_date?' · Ends '+formatDate(r.end_date):''),
@@ -451,17 +476,15 @@ function renderRules(){
   else for(const x of rows){const state=billState(x),line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+state,'muted'));if(state!=='Paid')line.append(button('Record payment',()=>pay(x),'primary write'));n.append(line);}
  }
  if(!v4.rules.length)empty(out,'Add your first recurring bill.');
- if(!list.length)empty(up,'No scheduled bills this month.');
 }
 function incomeState(r){return billPayment(r)?'Received':r.due<dateToday()?'Not received':'Expected';}
 function renderSalaryRules(){
- const list=scheduledIncome(),pending=list.filter(x=>!billPayment(x)),out=byId('salary-rules'),up=byId('home-income');
- out.replaceChildren();up.replaceChildren();
+ const list=scheduledIncome(),pending=list.filter(x=>!billPayment(x)),out=byId('salary-rules');
+ out.replaceChildren();
  if(list.length){
   const summary=formatMoney(sum(list))+' scheduled / recorded · '+formatMoney(sum(pending))+' still expected';
-  for(const p of [out,up])p.append(el('p',summary,'note'));
+  out.append(el('p',summary,'note'));
  }
- for(const r of list)item(up,r.name,displayPerson(r.person)+' · '+formatDate(r.due)+' · '+formatMoney(r.cents)+' · '+incomeState(r),...(billPayment(r)?[]:[button('Record received',()=>pay(r),'primary write')]));
  for(const r of (v4.salaryRules||[]).slice().sort((a,b)=>a.name.localeCompare(b.name))){
   const rows=list.filter(x=>x.id===r.id);
   const n=item(out,r.name,displayPerson(r.person)+' · '+formatMoney(r.cents)+' per paycheque · '+frequencyLabels[frequency(r)]+(r.active?'':' · Paused')+(r.end_date?' · Ends '+formatDate(r.end_date):''),
@@ -471,7 +494,6 @@ function renderSalaryRules(){
   for(const x of rows){const line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+incomeState(x),'muted'));if(!billPayment(x))line.append(button('Record received',()=>pay(x),'primary write'));n.append(line);}
  }
  if(!(v4.salaryRules||[]).length)empty(out,'Add a salary schedule for each income source.');
- if(!list.length)empty(up,'No scheduled income this month.');
 }
 function planEditor(r){editor(r?'Edit leave scenario':'New leave scenario',[f('name','Scenario name','text',r?.name||'Feba’s leave'),f('start','Start date','date',r?.start_date||dateToday()),f('weeks','Weeks of leave','number',r?.weeks||5,{min:1,max:104,step:1}),moneyField('normal','Normal weekly take-home pay',r?.normal_weekly_cents,true),moneyField('leave','Expected weekly leave income',r?.leave_weekly_cents,true),moneyField('other','Other weekly household income',r?.other_weekly_cents,true),moneyField('expenses','Weekly household expenses',r?.expenses_weekly_cents,true)],d=>saveRow(v4Tables.plans,{name:clean(d.name),start_date:d.start,weeks:Number(d.weeks),normal_weekly_cents:cents(d.normal),leave_weekly_cents:cents(d.leave),other_weekly_cents:cents(d.other),expenses_weekly_cents:cents(d.expenses)},r));}
 byId('new-plan').onclick=()=>planEditor();
