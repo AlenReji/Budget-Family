@@ -28,13 +28,15 @@ function openEntry(entry) {
   const currentDate=new Date();const activeDate = monthKey(selectedMonth) === monthKey(currentDate) ? currentDate : selectedMonth;
   byId('form-title').textContent = entry ? 'Edit entry' : 'Add entry';
   field('type').value = entry?.type ?? 'expense';
-  field('type').disabled=!!entry?.recurring_id;
+  field('type').disabled=!!(entry?.recurring_id||entry?.salary_schedule_id);
+  byId('salary-frequency').value='once';
   field('person').value=entry?.person||'Shared';if(entry?.category&&!Array.from(byId('entry-category').options).some(o=>o.value===entry.category)){const o=el('option',entry.category);o.value=entry.category;byId('entry-category').append(o);}field('category').value=entry?.category||'General';byId('receipts').hidden=!entry;
   field('description').value = entry?.description ?? '';
   field('amount').value = entry ? (entry.cents / 100).toFixed(2) : '';
   field('date').value = entry?.date ?? monthKey(activeDate) + '-' +
     String(activeDate.getDate()).padStart(2, '0');
   byId('delete').hidden = !entry;
+  refreshEntryFrequency();
   byId('form-error').hidden = true;
   dialog.showModal();
   editingRevision = entry?.revision ?? null;
@@ -95,7 +97,7 @@ const syncStatus=()=>navigator.onLine?'Synced · Shared family budget':'Offline 
 function controls(){
   byId('refresh').disabled=!user||busy||fetching||!navigator.onLine;
   const disabled=!user||busy||fetching||!navigator.onLine||!v4Ready;
-  for(const id of ['add','add-activity','add-baby','import','prev','next','new-goal','new-check','new-rule','new-plan','upload-receipt'])if(byId(id))byId(id).disabled=disabled;
+  for(const id of ['add','add-activity','add-baby','import','prev','next','new-goal','new-check','new-rule','new-salary-rule','new-plan','upload-receipt'])if(byId(id))byId(id).disabled=disabled;
   for(const el of document.querySelectorAll('.edit,.write,#entry-form button[type=submit],#delete,#extra-form button[type=submit]'))el.disabled=disabled;
   for(const el of document.querySelectorAll('#new-limit,#limit-rows button'))el.disabled=disabled||!limitsReady;
   settingsControls(disabled);
@@ -174,7 +176,7 @@ async function load(){
   const profileResult=results[results.length-1];const record=profileResult?.rows.find(r=>r.id===PROFILE_ID);profileReady=!!record;if(record)familyProfile=record;
   lastSync=new Date();byId('last-sync').textContent='Last financial sync: '+lastSync.toLocaleString('en-CA');
   renderProfile();renderPrivacy();render();status(syncStatus());msg('storage-error','');
- }catch{if(token===epoch){limitsReady=false;profileReady=false;renderProfile();renderLimits();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync Version 4. Check that upgrade.sql completed and try Sync now.');}}
+ }catch{if(token===epoch){limitsReady=false;profileReady=false;renderProfile();renderLimits();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync. Check the 5.5 salary migration and try Sync now.');}}
  finally{fetching=false;controls();}
 }
 function editAllowed(){return !!user&&v4Ready&&!busy&&!fetching&&navigator.onLine;}
@@ -193,15 +195,29 @@ async function persist(op){
   }catch{if(token===epoch)msg('form-error','Could not confirm save. Sync before retrying to avoid duplicates.');return false;}
   finally{busy=false;controls();}
 }
+function refreshEntryFrequency(){
+ const show=!editingId&&field('type').value==='salary';
+ byId('salary-frequency-wrap').hidden=!show;
+ byId('salary-frequency').disabled=!show;
+ const recurring=show&&byId('salary-frequency').value!=='once';
+ byId('salary-frequency-hint').hidden=!recurring;
+ byId('entry-save').textContent=recurring?'Continue to schedule':'Save entry';
+}
+field('type').addEventListener('change',refreshEntryFrequency);
+byId('salary-frequency').addEventListener('change',refreshEntryFrequency);
 form.addEventListener('submit',async e=>{
   e.preventDefault();if(!editAllowed())return;
   const entry={type:field('type').value,description:field('description').value.trim(),cents:Math.round(field('amount').valueAsNumber*100),date:field('date').value,person:field('person').value,category:field('category').value};
   if(!validEntry({...entry,id:editingId||'new'})){msg('form-error','Check the description, amount and date.');return;}
+  const freq=byId('salary-frequency').value;
+  if(!editingId&&entry.type==='salary'&&freq!=='once'){
+    dialog.close();ruleEditor(null,true,{name:entry.description,cents:entry.cents,person:entry.person,frequency:freq,first:entry.date});return;
+  }
   const op=editingId?()=>api.from(TABLE).update(entry).eq('id',editingId).eq('revision',editingRevision).select('id'):()=>api.from(TABLE).insert({...entry,id:crypto.randomUUID()}).select('id');
   if(await persist(op)&&user){const [y,m]=entry.date.split('-').map(Number);selectedMonth.setFullYear(y,m-1,1);dialog.close();await load();}
 });
 byId('delete').addEventListener('click',async()=>{
-  if(!editingId||!editAllowed()||!confirm('Delete this transaction for both family members? Remove any attached receipts first. If this is a recurring payment, deleting it will make that installment unpaid.'))return;
+  if(!editingId||!editAllowed()||!confirm('Delete this transaction for both family members? Remove any attached receipts first. Deleting a linked bill or paycheque makes that scheduled occurrence unrecorded.'))return;
   try{const r=await api.storage.from(BUCKET).list(editingId,{limit:1});if(r.error)throw r.error;if(r.data.length){msg('form-error','Remove the attached receipts before deleting the transaction.');return;}}catch{msg('form-error','Could not verify receipts. Try again.');return;}
   if(await persist(()=>api.from(TABLE).delete().eq('id',editingId).eq('revision',editingRevision).select('id'))&&user){dialog.close();await load();}
 });
@@ -248,7 +264,7 @@ window.addEventListener('online',()=>{controls();load();});
 window.addEventListener('offline',()=>{status(syncStatus());controls();});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&user&&!document.querySelector('dialog[open]')&&!busy)load();});
 setInterval(()=>{if(user&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&!busy&&!byId('import-dialog').open)load();},30000);
-const v4Tables={goals:'family_goals',savings:'family_savings',checklist:'family_checklist',rules:'family_recurring',plans:'family_leave'};
+const v4Tables={goals:'family_goals',savings:'family_savings',checklist:'family_checklist',rules:'family_recurring',plans:'family_leave',salaryRules:'family_salary_schedules'};
 let v4={},v4Ready=false,extraSave=null,receiptEntry=null;
 const BUCKET='family-receipts-v4';
 const categories=['General','Housing','Utilities','Groceries','Dining','Transport','Insurance','Phone & internet','Health','Entertainment','Shopping','Baby · Gear','Baby · Clothing','Baby · Nursery','Baby · Feeding','Baby · Diapers','Baby · Medical','Baby · Childcare','Baby · Other','Other'];
@@ -270,7 +286,7 @@ function chart(parent,groups){parent.replaceChildren();const max=Math.max(1,...O
 function options(select,values){select.replaceChildren(...values.map(x=>{const n=el('option',x);n.value=x;return n;}));}
 options(byId('entry-category'),categories);for(const c of categories){const n=el('option',c);n.value=c;byId('filter-category').append(n);}
 async function allRows(table){const rows=[];for(let offset=0;offset<50000;offset+=500){const {data,error}=await api.from(table).select('*').order('id',{ascending:true}).range(offset,offset+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}throw Error('Record limit reached');}
-function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','home-bills','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
+function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[],salaryRules:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','home-bills','salary-rules','home-income','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';tab('home');byId('search').value='';for(const id of ['filter-type','filter-person','filter-category'])byId(id).value='';msg('family-error','');}
 function tab(name){activePanel=name;for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.setAttribute('aria-selected',String(active));byId('panel-'+b.dataset.tab).hidden=!active;}renderPrivacy();}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 function stats(rows){return {income:sum(rows.filter(x=>x.type==='salary')),bills:sum(rows.filter(x=>x.type==='bill'&&!isBaby(x))),expenses:sum(rows.filter(x=>x.type==='expense'&&!isBaby(x))),baby:sum(rows.filter(isBaby))};}
@@ -352,17 +368,17 @@ function scheduledDates(r,key){
  }
  return [...new Set(dates)].filter(d=>d>=start&&d<=end&&d>=anchor&&(!r.end_date||d<=r.end_date)).sort();
 }
-function ruleEditor(r){
+function ruleEditor(r,salary=false,prefill={}){
  if(!editAllowed())return;
- const locked=!!r&&entries.some(x=>x.recurring_id===r.id),first=r?(r.first_due_date||legacyFirst(r)):selectedDate();
- editor(r?'Edit recurring bill':'New recurring bill',[
-  f('name','Bill name','text',r?.name),moneyField('amount','Amount per payment (CAD)',r?.cents),
-  f('frequency','Payment frequency','select',frequency(r||{}),{options:Object.keys(frequencyLabels)}),
+ const locked=!!r&&entries.some(x=>(salary?x.salary_schedule_id:x.recurring_id)===r.id),first=r?(r.first_due_date||legacyFirst(r)):(prefill.first||selectedDate());
+ editor(r?(salary?'Edit salary schedule':'Edit recurring bill'):(salary?'New salary schedule':'New recurring bill'),[
+  f('name',salary?'Salary name / employer':'Bill name','text',r?.name??prefill.name),moneyField('amount',salary?'Take-home pay per cheque (CAD)':'Amount per payment (CAD)',r?.cents??prefill.cents),
+  f('frequency',salary?'Pay frequency':'Payment frequency','select',frequency(r||prefill),{options:Object.keys(frequencyLabels)}),
   f('first','Schedule starts on','date',first),
   f('day','Day of month (31 = month end)','number',r?.due_day||Number(first.slice(-2)),{min:1,max:31,step:1}),
   f('second','Second day of month (31 = month end)','number',r?.second_due_day||31,{min:2,max:31,step:1}),
   f('end','Last eligible payment date (optional)','date',r?.end_date||'',{required:false}),
-  f('person','Person','select',r?.person||'Shared',{options:['Shared','Alen','Feba']})
+  f('person','Person','select',r?.person||prefill.person||'Shared',{options:['Shared','Alen','Feba']})
  ],d=>{
   const freq=locked?frequency(r):d.frequency,anchor=locked?(r.first_due_date||legacyFirst(r)):d.first;
   const day=locked?r.due_day:(['monthly','semimonthly'].includes(freq)?Number(d.day):Number(anchor.slice(-2)));
@@ -370,8 +386,8 @@ function ruleEditor(r){
   if(!frequencyLabels[freq]||!Number.isFinite(dayNumber(anchor))||!Number.isInteger(day)||day<1||day>31||!clean(d.name)||!Number.isSafeInteger(cents(d.amount))||cents(d.amount)<=0){msg('extra-error','Check name, amount and schedule dates.');return;}
   if(freq==='semimonthly'&&(day>27||!Number.isInteger(second)||second<=day||second>31)){msg('extra-error','Choose a first day from 1–27 and a later second day.');return;}
   if(d.end&&d.end<anchor){msg('extra-error','The last date cannot be before the schedule starts.');return;}
-  if(!locked&&r&&entries.some(x=>x.recurring_id===r.id)){msg('extra-error','A payment was recorded. Reopen this schedule before editing its timing.');return;}
-  return saveRow(v4Tables.rules,{name:clean(d.name),cents:cents(d.amount),due_day:day,start_month:locked?r.start_month:anchor.slice(0,7),person:d.person,active:r?.active??true,frequency:freq,first_due_date:locked?(r.first_due_date??null):anchor,second_due_day:second,end_date:d.end||null},r);
+  if(!locked&&r&&entries.some(x=>(salary?x.salary_schedule_id:x.recurring_id)===r.id)){msg('extra-error','A payment was recorded. Reopen this schedule before editing its timing.');return;}
+  return saveRow(salary?v4Tables.salaryRules:v4Tables.rules,{name:clean(d.name),cents:cents(d.amount),due_day:day,start_month:locked?r.start_month:anchor.slice(0,7),person:d.person,active:r?.active??true,frequency:freq,first_due_date:locked?(r.first_due_date??null):anchor,second_due_day:second,end_date:d.end||null},r);
  });
  const parent=byId('extra-fields'),get=n=>parent.querySelector('[name="'+n+'"]'),freq=get('frequency'),start=get('first'),day=get('day'),second=get('second');
  for(const option of freq.options)option.textContent=frequencyLabels[option.value];
@@ -387,33 +403,40 @@ function ruleEditor(r){
  start.addEventListener('change',()=>{if(!dayEdited)day.value=Number(start.value.slice(-2));refresh();});freq.addEventListener('change',refresh);refresh();
 }
 byId('new-rule').onclick=()=>ruleEditor();
+byId('new-salary-rule').onclick=()=>ruleEditor(null,true);
 function billPayment(r,due=r.due||dueDate(r)){
- return entries.find(x=>x.recurring_id===r.id&&(x.recurring_occurrence?x.recurring_occurrence===due:frequency(r)==='monthly'&&x.recurring_month===due.slice(0,7)));
+ return entries.find(x=>r.salary?x.salary_schedule_id===r.id&&x.salary_occurrence===due:x.recurring_id===r.id&&(x.recurring_occurrence?x.recurring_occurrence===due:frequency(r)==='monthly'&&x.recurring_month===due.slice(0,7)));
 }
 function billState(r){return billPayment(r)?'Paid':(r.due||dueDate(r))<dateToday()?'Overdue':'Upcoming';}
-function scheduledBills(){
+function scheduleOccurrences(salary=false){
  const key=monthKey(selectedMonth),out=[];
- for(const r of v4.rules){
+ for(const source of (salary?(v4.salaryRules||[]):v4.rules)){
+  const r={...source,salary};
   const dates=new Set(scheduledDates(r,key));
-  for(const x of entries){if(x.recurring_id!==r.id)continue;if(x.recurring_occurrence?.slice(0,7)===key)dates.add(x.recurring_occurrence);else if(!x.recurring_occurrence&&x.recurring_month===key)dates.add(dueDate(r,key));}
+  for(const x of entries){if(salary){if(x.salary_schedule_id===r.id&&x.salary_occurrence?.slice(0,7)===key)dates.add(x.salary_occurrence);continue;}if(x.recurring_id!==r.id)continue;if(x.recurring_occurrence?.slice(0,7)===key)dates.add(x.recurring_occurrence);else if(!x.recurring_occurrence&&x.recurring_month===key)dates.add(dueDate(r,key));}
   for(const due of dates){const paid=billPayment(r,due);out.push({...r,due,cents:paid?.cents??r.cents});}
  }
  return out.sort((a,b)=>a.due.localeCompare(b.due)||a.name.localeCompare(b.name));
 }
+function scheduledBills(){return scheduleOccurrences(false);}
+function scheduledIncome(){return scheduleOccurrences(true);}
 function paymentRow(r,d){
  const due=r.due||dueDate(r),monthly=frequency(r)==='monthly';
- return {id:crypto.randomUUID(),type:'bill',description:r.name,cents:cents(d.amount),date:d.date,person:r.person||'Shared',category:'General',recurring_id:r.id,recurring_month:monthly?due.slice(0,7):null,recurring_occurrence:monthly?null:due};
+ const base={id:crypto.randomUUID(),description:r.name,cents:cents(d.amount),date:d.date,person:r.person||'Shared',category:'General'};
+ return r.salary?{...base,type:'salary',salary_schedule_id:r.id,salary_occurrence:due}:{...base,type:'bill',recurring_id:r.id,recurring_month:monthly?due.slice(0,7):null,recurring_occurrence:monthly?null:due};
 }
 function pay(r){
  if(billPayment(r))return;
  const due=r.due||dueDate(r);
- editor('Record payment · '+r.name+' · '+formatDate(due),[moneyField('amount','Actual amount (CAD)',r.cents),f('date','Actual payment date','date',due)],d=>{
+ editor((r.salary?'Record paycheque · ':'Record payment · ')+r.name+' · '+formatDate(due),[moneyField('amount','Actual amount (CAD)',r.cents),f('date',r.salary?'Actual deposit date':'Actual payment date','date',r.salary?dateToday():due)],d=>{
   const row=paymentRow(r,d);if(!validEntry(row)){msg('extra-error','Check the amount and payment date.');return;}
+  if(r.salary&&row.date>dateToday()){msg('extra-error','Record a paycheque only after it is received. Use the actual deposit date.');return;}
   if(billPayment(r)){msg('extra-error','This payment is already recorded.');return;}
   return mutation(()=>api.from(TABLE).insert(row).select('id'),{close:true,errorId:'extra-error'});
  });
 }
 function renderRules(){
+ renderSalaryRules();
  const list=scheduledBills(),pending=list.filter(x=>billState(x)!=='Paid'),out=byId('rules'),up=byId('home-bills');
  out.replaceChildren();up.replaceChildren();
  const summary=formatMoney(sum(list))+' total · '+formatMoney(sum(pending))+' remaining · '+pending.length+' unpaid';
@@ -429,6 +452,26 @@ function renderRules(){
  }
  if(!v4.rules.length)empty(out,'Add your first recurring bill.');
  if(!list.length)empty(up,'No scheduled bills this month.');
+}
+function incomeState(r){return billPayment(r)?'Received':r.due<dateToday()?'Not received':'Expected';}
+function renderSalaryRules(){
+ const list=scheduledIncome(),pending=list.filter(x=>!billPayment(x)),out=byId('salary-rules'),up=byId('home-income');
+ out.replaceChildren();up.replaceChildren();
+ if(list.length){
+  const summary=formatMoney(sum(list))+' scheduled / recorded · '+formatMoney(sum(pending))+' still expected';
+  for(const p of [out,up])p.append(el('p',summary,'note'));
+ }
+ for(const r of list)item(up,r.name,displayPerson(r.person)+' · '+formatDate(r.due)+' · '+formatMoney(r.cents)+' · '+incomeState(r),...(billPayment(r)?[]:[button('Record received',()=>pay(r),'primary write')]));
+ for(const r of (v4.salaryRules||[]).slice().sort((a,b)=>a.name.localeCompare(b.name))){
+  const rows=list.filter(x=>x.id===r.id);
+  const n=item(out,r.name,displayPerson(r.person)+' · '+formatMoney(r.cents)+' per paycheque · '+frequencyLabels[frequency(r)]+(r.active?'':' · Paused')+(r.end_date?' · Ends '+formatDate(r.end_date):''),
+   button('Edit',()=>ruleEditor(r,true)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.salaryRules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),
+   button('Delete schedule',()=>removeRow(v4Tables.salaryRules,r,'salary schedule (recorded income remains)')));
+  if(!rows.length)n.append(el('p','No paycheques scheduled this month.','muted'));
+  for(const x of rows){const line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+incomeState(x),'muted'));if(!billPayment(x))line.append(button('Record received',()=>pay(x),'primary write'));n.append(line);}
+ }
+ if(!(v4.salaryRules||[]).length)empty(out,'Add a salary schedule for each income source.');
+ if(!list.length)empty(up,'No scheduled income this month.');
 }
 function planEditor(r){editor(r?'Edit leave scenario':'New leave scenario',[f('name','Scenario name','text',r?.name||'Feba’s leave'),f('start','Start date','date',r?.start_date||dateToday()),f('weeks','Weeks of leave','number',r?.weeks||5,{min:1,max:104,step:1}),moneyField('normal','Normal weekly take-home pay',r?.normal_weekly_cents,true),moneyField('leave','Expected weekly leave income',r?.leave_weekly_cents,true),moneyField('other','Other weekly household income',r?.other_weekly_cents,true),moneyField('expenses','Weekly household expenses',r?.expenses_weekly_cents,true)],d=>saveRow(v4Tables.plans,{name:clean(d.name),start_date:d.start,weeks:Number(d.weeks),normal_weekly_cents:cents(d.normal),leave_weekly_cents:cents(d.leave),other_weekly_cents:cents(d.other),expenses_weekly_cents:cents(d.expenses)},r));}
 byId('new-plan').onclick=()=>planEditor();
@@ -638,22 +681,22 @@ setInterval(checkIdle,5000);
 
 let calendarSelection='';
 function renderCalendar(){
- const grid=byId('calendar-grid'),detail=byId('calendar-selection'),key=monthKey(selectedMonth),list=scheduledBills();
+ const grid=byId('calendar-grid'),detail=byId('calendar-selection'),key=monthKey(selectedMonth),billList=scheduledBills(),incomeList=scheduledIncome(),list=[...billList,...incomeList];
  if(!calendarSelection.startsWith(key+'-'))calendarSelection=selectedDate();
- const pending=list.filter(r=>billState(r)!=='Paid');
- byId('calendar-total').textContent=formatMoney(sum(pending))+' remaining · '+pending.length+' unpaid';
+ const pending=billList.filter(r=>billState(r)!=='Paid'),incomePending=incomeList.filter(r=>!billPayment(r));
+ byId('calendar-total').textContent=formatMoney(sum(pending))+' bills remaining · '+pending.length+' unpaid'+(incomeList.length?' · '+formatMoney(sum(incomePending))+' income expected':'');
  grid.replaceChildren();for(const d of ['S','M','T','W','T','F','S'])grid.append(el('span',d,'cal-week'));
  for(let i=0;i<selectedMonth.getDay();i++)grid.append(el('span'));
  const end=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,0).getDate();
  for(let d=1;d<=end;d++){
   const date=key+'-'+String(d).padStart(2,'0'),matches=list.filter(r=>r.due===date);
   const b=button(String(d),()=>{calendarSelection=date;renderCalendar();},'cal-day');
-  b.setAttribute('aria-pressed',String(date===calendarSelection));b.setAttribute('aria-label',date+(matches.length?' · '+matches.map(r=>r.name+' '+billState(r)).join(', '):''));
-  const dots=el('span',null,'cal-dots');for(const state of new Set(matches.map(billState))) {const dot=el('i');dot.dataset.state=state;dots.append(dot);}b.append(dots);grid.append(b);
+  b.setAttribute('aria-pressed',String(date===calendarSelection));b.setAttribute('aria-label',date+(matches.length?' · '+matches.map(r=>r.name+' '+(r.salary?incomeState(r):billState(r))).join(', '):''));
+  const dots=el('span',null,'cal-dots');for(const state of new Set(matches.map(r=>r.salary?(billPayment(r)?'Received':'Expected'):billState(r)))) {const dot=el('i');dot.dataset.state=state;dots.append(dot);}b.append(dots);grid.append(b);
  }
  detail.replaceChildren(el('h2',formatDate(calendarSelection)));
- const day=list.filter(r=>r.due===calendarSelection);if(!day.length)empty(detail,'No scheduled bills on this day.');
- for(const r of day){const state=billState(r);item(detail,r.name,formatMoney(r.cents)+' · '+state,...(state==='Paid'?[]:[button('Record payment',()=>pay(r),'primary write')]));}
+ const day=list.filter(r=>r.due===calendarSelection);if(!day.length)empty(detail,'No scheduled bills or paycheques on this day.');
+ for(const r of day){const state=r.salary?incomeState(r):billState(r);item(detail,r.name,(r.salary?'Income · ':'Bill · ')+formatMoney(r.cents)+' · '+state,...(billPayment(r)?[]:[button(r.salary?'Record received':'Record payment',()=>pay(r),'primary write')]));}
  controls();
 }
 function renderNewAnalytics(m,rows,pm){
