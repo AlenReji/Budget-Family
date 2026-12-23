@@ -451,15 +451,33 @@ function paymentRow(r,d){
  const base={id:crypto.randomUUID(),description:r.name,cents:cents(d.amount),date:d.date,person:r.person||'Shared',category:'General'};
  return r.salary?{...base,type:'salary',salary_schedule_id:r.id,salary_occurrence:due}:{...base,type:'bill',recurring_id:r.id,recurring_month:monthly?due.slice(0,7):null,recurring_occurrence:monthly?null:due};
 }
+function paymentDateWarning(due,date,today=dateToday()){
+ const future=date>today,crossMonth=due.slice(0,7)!==date.slice(0,7);
+ if(!future&&!crossMonth)return '';
+ const month=monthLabel.format(new Date(date+'T12:00:00'));
+ return (future?'This date is in the future. Confirm only for testing or if you intend to record a future-dated transaction. It will count in the recorded month as income or spending, not merely a schedule.\n\n':'')+
+  (crossMonth?'The payment date is in a different month from the scheduled date.\n\n':'')+
+  'Record this transaction on '+formatDate(date)+' ('+month+')?';
+}
+function paymentStatusDetail(r){
+ const recorded=billPayment(r),state=r.salary?incomeState(r):billState(r);
+ return state+(recorded?' · Recorded '+formatDate(recorded.date):'');
+}
+function paymentAction(r){
+ const recorded=billPayment(r);
+ return recorded?button('View / edit entry',()=>{if(editAllowed())openEntry(recorded);}):button(r.salary?'Record received':'Record payment',()=>pay(r),'primary write');
+}
 function pay(r){
- if(billPayment(r))return;
+ if(!editAllowed()||billPayment(r))return;
  const due=r.due||dueDate(r);
- editor((r.salary?'Record paycheque · ':'Record payment · ')+r.name+' · '+formatDate(due),[moneyField('amount','Actual amount (CAD)',r.cents),f('date',r.salary?'Actual deposit date':'Actual payment date','date',r.salary?dateToday():due)],d=>{
+ editor((r.salary?'Record paycheque · ':'Record payment · ')+r.name+' · '+formatDate(due),[moneyField('amount','Actual amount (CAD)',r.cents),f('date',r.salary?'Actual deposit date':'Actual payment date','date',due)],d=>{
   const row=paymentRow(r,d);if(!validEntry(row)){msg('extra-error','Check the amount and payment date.');return;}
-  if(r.salary&&row.date>dateToday()){msg('extra-error','Record a paycheque only after it is received. Use the actual deposit date.');return;}
   if(billPayment(r)){msg('extra-error','This payment is already recorded.');return;}
+  const warning=paymentDateWarning(due,row.date);
+  if(warning&&!confirm(warning))return;
   return mutation(()=>api.from(TABLE).insert(row).select('id'),{close:true,errorId:'extra-error'});
  });
+ byId('extra-fields').append(el('p','Defaults to the scheduled date. Change it if the actual payment arrived on a different date. Your Activity and totals use the recorded date.','note'));
 }
 function renderRules(){
  renderSalaryRules();
@@ -473,7 +491,7 @@ function renderRules(){
    button('Edit',()=>ruleEditor(r)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.rules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),
    button('Delete schedule',()=>removeRow(v4Tables.rules,r,'bill schedule (past payments remain)')));
   if(!rows.length)n.append(el('p','No payments scheduled this month.','muted'));
-  else for(const x of rows){const state=billState(x),line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+state,'muted'));if(state!=='Paid')line.append(button('Record payment',()=>pay(x),'primary write'));n.append(line);}
+  else for(const x of rows){const line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+paymentStatusDetail(x),'muted'),paymentAction(x));n.append(line);}
  }
  if(!v4.rules.length)empty(out,'Add your first recurring bill.');
 }
@@ -491,7 +509,7 @@ function renderSalaryRules(){
    button('Edit',()=>ruleEditor(r,true)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.salaryRules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),
    button('Delete schedule',()=>removeRow(v4Tables.salaryRules,r,'salary schedule (recorded income remains)')));
   if(!rows.length)n.append(el('p','No paycheques scheduled this month.','muted'));
-  for(const x of rows){const line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+incomeState(x),'muted'));if(!billPayment(x))line.append(button('Record received',()=>pay(x),'primary write'));n.append(line);}
+  for(const x of rows){const line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+paymentStatusDetail(x),'muted'),paymentAction(x));n.append(line);}
  }
  if(!(v4.salaryRules||[]).length)empty(out,'Add a salary schedule for each income source.');
 }
@@ -718,7 +736,7 @@ function renderCalendar(){
  }
  detail.replaceChildren(el('h2',formatDate(calendarSelection)));
  const day=list.filter(r=>r.due===calendarSelection);if(!day.length)empty(detail,'No scheduled bills or paycheques on this day.');
- for(const r of day){const state=r.salary?incomeState(r):billState(r);item(detail,r.name,(r.salary?'Income · ':'Bill · ')+formatMoney(r.cents)+' · '+state,...(billPayment(r)?[]:[button(r.salary?'Record received':'Record payment',()=>pay(r),'primary write')]));}
+ for(const r of day){item(detail,r.name,(r.salary?'Income · ':'Bill · ')+formatMoney(r.cents)+' · '+paymentStatusDetail(r),paymentAction(r));}
  controls();
 }
 function renderNewAnalytics(m,rows,pm){
