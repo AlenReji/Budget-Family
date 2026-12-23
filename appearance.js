@@ -60,8 +60,22 @@
      summary.focus({preventScroll:true});
    }
  });
+ // Home amount visibility is presentation-only, independent of account/privacy settings.
+ const home=document.getElementById('panel-home');
+ const mask=document.getElementById('home-mask');
+ function setMask(hidden) {
+   if(!home||!mask)return;
+   home.dataset.mask=String(hidden);
+   mask.setAttribute('aria-pressed',String(hidden));
+   mask.setAttribute('aria-label',hidden?'Show amounts':'Hide amounts');
+   mask.querySelector('[data-eye-slash]').toggleAttribute('hidden',!hidden);
+ }
+ if(home&&mask){
+   setMask(false);
+   mask.addEventListener('click',()=>setMask(home.dataset.mask!=='true'));
+ }
  // The existing session handler hides the dashboard; collapse the menu as well.
  const dashboard=document.getElementById('dashboard');
- new MutationObserver(() => { if (dashboard.hidden) more.open = false; })
+ new MutationObserver(() => { if (dashboard.hidden) {more.open = false;setMask(false);} })
    .observe(dashboard,{attributes:true,attributeFilter:['hidden']});
 })();
