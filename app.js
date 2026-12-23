@@ -28,6 +28,7 @@ function openEntry(entry) {
   const currentDate=new Date();const activeDate = monthKey(selectedMonth) === monthKey(currentDate) ? currentDate : selectedMonth;
   byId('form-title').textContent = entry ? 'Edit entry' : 'Add entry';
   field('type').value = entry?.type ?? 'expense';
+  field('type').disabled=!!entry?.recurring_id;
   field('person').value=entry?.person||'Shared';if(entry?.category&&!Array.from(byId('entry-category').options).some(o=>o.value===entry.category)){const o=el('option',entry.category);o.value=entry.category;byId('entry-category').append(o);}field('category').value=entry?.category||'General';byId('receipts').hidden=!entry;
   field('description').value = entry?.description ?? '';
   field('amount').value = entry ? (entry.cents / 100).toFixed(2) : '';
@@ -328,11 +329,107 @@ byId('new-check').onclick=()=>checklistEditor();
 function renderBaby(){const b=byId('baby-spend'),c=byId('checklist');const groups={};for(const r of monthEntries().filter(isBaby))groups[r.category]=(groups[r.category]||0)+Number(r.cents);chart(b,groups);c.replaceChildren();const done=v4.checklist.filter(x=>x.purchased);byId('check-summary').textContent=done.length+' of '+v4.checklist.length+' purchased · Estimated total '+formatMoney(sum(v4.checklist,'estimate_cents'))+' · Remaining estimate '+formatMoney(sum(v4.checklist.filter(x=>!x.purchased),'estimate_cents'));
  for(const r of v4.checklist){const n=item(c,r.name,r.category+' · '+formatMoney(r.estimate_cents),button(r.purchased?'Mark not purchased':'Mark purchased',()=>mutation(()=>api.from(v4Tables.checklist).update({purchased:!r.purchased}).eq('id',r.id).eq('revision',r.revision).select('id'))),button('Edit',()=>checklistEditor(r)),button('Delete',()=>removeRow(v4Tables.checklist,r,'checklist item')));n.prepend(el('span',r.purchased?'Purchased':'To buy','badge'));}if(!c.children.length)empty(c,'Add baby items you plan to buy.');
 }
-function ruleEditor(r){editor(r?'Edit recurring bill':'New monthly bill',[f('name','Bill name','text',r?.name),moneyField('amount','Expected amount (CAD)',r?.cents),f('day','Day of month','number',r?.due_day||1,{min:1,max:31,step:1}),f('start','Starts in month','month',r?.start_month||monthKey(selectedMonth)),f('person','Person','select',r?.person||'Shared',{options:['Shared','Alen','Feba']})],d=>saveRow(v4Tables.rules,{name:clean(d.name),cents:cents(d.amount),due_day:Number(d.day),start_month:d.start,person:d.person,active:r?.active??true},r));}
+const frequencyLabels={weekly:'Weekly',biweekly:'Every 2 weeks (biweekly)',semimonthly:'Twice a month',monthly:'Monthly',quarterly:'Every 3 months',annually:'Yearly'};
+const frequency=r=>r.frequency||'monthly';
+const dayNumber=d=>Date.parse(d+'T00:00:00Z')/86400000;
+const isoDay=n=>new Date(n*86400000).toISOString().slice(0,10);
+function daysInMonth(key){const d=new Date(key+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1,0);return d.getUTCDate();}
+function dateOn(key,day){return key+'-'+String(Math.min(day,daysInMonth(key))).padStart(2,'0');}
+function dueDate(r,key=monthKey(selectedMonth)){return dateOn(key,r.due_day);}
+function legacyFirst(r){return dueDate(r,r.start_month);}
+function scheduledDates(r,key){
+ const freq=frequency(r),anchor=r.first_due_date||legacyFirst(r),start=key+'-01',end=dateOn(key,31);
+ if(!r.active||key<r.start_month||anchor>end||(r.end_date&&r.end_date<start))return [];
+ let dates=[];
+ if(freq==='weekly'||freq==='biweekly'){
+  const interval=freq==='weekly'?7:14,base=dayNumber(anchor),lo=dayNumber(start),hi=dayNumber(end);
+  for(let n=base+Math.max(0,Math.ceil((lo-base)/interval))*interval;n<=hi;n+=interval)dates.push(isoDay(n));
+ }else if(freq==='monthly'||freq==='semimonthly'){
+  dates=[dueDate(r,key)];if(freq==='semimonthly')dates.push(dateOn(key,r.second_due_day));
+ }else if(freq==='quarterly'||freq==='annually'){
+  const [y,m]=key.split('-').map(Number),[ay,am,ad]=anchor.split('-').map(Number),delta=(y-ay)*12+m-am;
+  if(delta>=0&&delta%(freq==='quarterly'?3:12)===0)dates=[dateOn(key,ad)];
+ }
+ return [...new Set(dates)].filter(d=>d>=start&&d<=end&&d>=anchor&&(!r.end_date||d<=r.end_date)).sort();
+}
+function ruleEditor(r){
+ if(!editAllowed())return;
+ const locked=!!r&&entries.some(x=>x.recurring_id===r.id),first=r?(r.first_due_date||legacyFirst(r)):selectedDate();
+ editor(r?'Edit recurring bill':'New recurring bill',[
+  f('name','Bill name','text',r?.name),moneyField('amount','Amount per payment (CAD)',r?.cents),
+  f('frequency','Payment frequency','select',frequency(r||{}),{options:Object.keys(frequencyLabels)}),
+  f('first','Schedule starts on','date',first),
+  f('day','Day of month (31 = month end)','number',r?.due_day||Number(first.slice(-2)),{min:1,max:31,step:1}),
+  f('second','Second day of month (31 = month end)','number',r?.second_due_day||31,{min:2,max:31,step:1}),
+  f('end','Last eligible payment date (optional)','date',r?.end_date||'',{required:false}),
+  f('person','Person','select',r?.person||'Shared',{options:['Shared','Alen','Feba']})
+ ],d=>{
+  const freq=locked?frequency(r):d.frequency,anchor=locked?(r.first_due_date||legacyFirst(r)):d.first;
+  const day=locked?r.due_day:(['monthly','semimonthly'].includes(freq)?Number(d.day):Number(anchor.slice(-2)));
+  const second=locked?(r.second_due_day??null):freq==='semimonthly'?Number(d.second):null;
+  if(!frequencyLabels[freq]||!Number.isFinite(dayNumber(anchor))||!Number.isInteger(day)||day<1||day>31||!clean(d.name)||!Number.isSafeInteger(cents(d.amount))||cents(d.amount)<=0){msg('extra-error','Check name, amount and schedule dates.');return;}
+  if(freq==='semimonthly'&&(day>27||!Number.isInteger(second)||second<=day||second>31)){msg('extra-error','Choose a first day from 1–27 and a later second day.');return;}
+  if(d.end&&d.end<anchor){msg('extra-error','The last date cannot be before the schedule starts.');return;}
+  if(!locked&&r&&entries.some(x=>x.recurring_id===r.id)){msg('extra-error','A payment was recorded. Reopen this schedule before editing its timing.');return;}
+  return saveRow(v4Tables.rules,{name:clean(d.name),cents:cents(d.amount),due_day:day,start_month:locked?r.start_month:anchor.slice(0,7),person:d.person,active:r?.active??true,frequency:freq,first_due_date:locked?(r.first_due_date??null):anchor,second_due_day:second,end_date:d.end||null},r);
+ });
+ const parent=byId('extra-fields'),get=n=>parent.querySelector('[name="'+n+'"]'),freq=get('frequency'),start=get('first'),day=get('day'),second=get('second');
+ for(const option of freq.options)option.textContent=frequencyLabels[option.value];
+ const explanation=el('p','','note');parent.append(explanation);
+ const refresh=()=>{
+  const v=freq.value,showDay=['monthly','semimonthly'].includes(v),showSecond=v==='semimonthly';
+  for(const [input,visible] of [[day,showDay],[second,showSecond]]){input.parentElement.hidden=!visible;input.disabled=locked||!visible;input.required=!locked&&visible;}
+  day.max=showSecond?27:31;
+  explanation.textContent=locked?'Timing is locked because payments already exist. Set an end date and add a new schedule to change frequency.':v==='biweekly'?'Repeats every 14 days. Some months will have three payments.':v==='weekly'?'Repeats every 7 days.':v==='semimonthly'?'Two fixed dates per month, on or after the start date.':v==='monthly'?'Repeats on the selected day on or after the start date. Short months use their last day.':'Repeats from the start date; short months use their last day.';
+ };
+ freq.disabled=locked;start.disabled=locked;
+ let dayEdited=!!r;day.addEventListener('input',()=>dayEdited=true);
+ start.addEventListener('change',()=>{if(!dayEdited)day.value=Number(start.value.slice(-2));refresh();});freq.addEventListener('change',refresh);refresh();
+}
 byId('new-rule').onclick=()=>ruleEditor();
-function dueDate(r){const end=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,0).getDate();return monthKey(selectedMonth)+'-'+String(Math.min(r.due_day,end)).padStart(2,'0');}
-function pay(r){const due=dueDate(r),key=monthKey(selectedMonth);editor('Record payment · '+r.name,[moneyField('amount','Actual amount (CAD)',r.cents),f('date','Payment date','date',due)],d=>mutation(()=>api.from(TABLE).insert({id:crypto.randomUUID(),type:'bill',description:r.name,cents:cents(d.amount),date:d.date,person:r.person,category:'General',recurring_id:r.id,recurring_month:key}).select('id'),{close:true,errorId:'extra-error'}));}
-function renderRules(){for(const id of ['rules','home-bills']){const out=byId(id);out.replaceChildren();const key=monthKey(selectedMonth);const list=v4.rules.filter(r=>id==='rules'||(r.active&&r.start_month<=key)).sort((a,b)=>a.due_day-b.due_day);for(const r of list){const applicable=r.active&&r.start_month<=key,paid=entries.some(x=>x.recurring_id===r.id&&x.recurring_month===key),due=dueDate(r);const detail=formatMoney(r.cents)+' · '+(paid?'Recorded paid':!applicable?'Not scheduled this month':due<dateToday()?'Overdue · '+formatDate(due):'Due '+formatDate(due));const actions=[];if(applicable&&!paid)actions.push(button('Record payment',()=>pay(r),'primary write'));if(id==='rules')actions.push(button('Edit',()=>ruleEditor(r)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.rules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),button('Delete schedule',()=>removeRow(v4Tables.rules,r,'bill schedule (past payments remain)')));item(out,r.name,detail,...actions);}if(!list.length)empty(out,'No scheduled bills.');}}
+function billPayment(r,due=r.due||dueDate(r)){
+ return entries.find(x=>x.recurring_id===r.id&&(x.recurring_occurrence?x.recurring_occurrence===due:frequency(r)==='monthly'&&x.recurring_month===due.slice(0,7)));
+}
+function billState(r){return billPayment(r)?'Paid':(r.due||dueDate(r))<dateToday()?'Overdue':'Upcoming';}
+function scheduledBills(){
+ const key=monthKey(selectedMonth),out=[];
+ for(const r of v4.rules){
+  const dates=new Set(scheduledDates(r,key));
+  for(const x of entries){if(x.recurring_id!==r.id)continue;if(x.recurring_occurrence?.slice(0,7)===key)dates.add(x.recurring_occurrence);else if(!x.recurring_occurrence&&x.recurring_month===key)dates.add(dueDate(r,key));}
+  for(const due of dates){const paid=billPayment(r,due);out.push({...r,due,cents:paid?.cents??r.cents});}
+ }
+ return out.sort((a,b)=>a.due.localeCompare(b.due)||a.name.localeCompare(b.name));
+}
+function paymentRow(r,d){
+ const due=r.due||dueDate(r),monthly=frequency(r)==='monthly';
+ return {id:crypto.randomUUID(),type:'bill',description:r.name,cents:cents(d.amount),date:d.date,person:r.person||'Shared',category:'General',recurring_id:r.id,recurring_month:monthly?due.slice(0,7):null,recurring_occurrence:monthly?null:due};
+}
+function pay(r){
+ if(billPayment(r))return;
+ const due=r.due||dueDate(r);
+ editor('Record payment · '+r.name+' · '+formatDate(due),[moneyField('amount','Actual amount (CAD)',r.cents),f('date','Actual payment date','date',due)],d=>{
+  const row=paymentRow(r,d);if(!validEntry(row)){msg('extra-error','Check the amount and payment date.');return;}
+  if(billPayment(r)){msg('extra-error','This payment is already recorded.');return;}
+  return mutation(()=>api.from(TABLE).insert(row).select('id'),{close:true,errorId:'extra-error'});
+ });
+}
+function renderRules(){
+ const list=scheduledBills(),pending=list.filter(x=>billState(x)!=='Paid'),out=byId('rules'),up=byId('home-bills');
+ out.replaceChildren();up.replaceChildren();
+ const summary=formatMoney(sum(list))+' total · '+formatMoney(sum(pending))+' remaining · '+pending.length+' unpaid';
+ for(const parent of [out,up])if(list.length)parent.append(el('p',summary,'note'));
+ for(const r of list){const state=billState(r);item(up,r.name,formatMoney(r.cents)+' · '+formatDate(r.due)+' · '+state,...(state==='Paid'?[]:[button('Record payment',()=>pay(r),'primary write')]));}
+ for(const r of v4.rules.slice().sort((a,b)=>a.name.localeCompare(b.name))){
+  const rows=list.filter(x=>x.id===r.id);
+  const n=item(out,r.name,formatMoney(r.cents)+' per payment · '+frequencyLabels[frequency(r)]+(r.active?'':' · Paused')+(r.end_date?' · Ends '+formatDate(r.end_date):''),
+   button('Edit',()=>ruleEditor(r)),button(r.active?'Pause':'Resume',()=>mutation(()=>api.from(v4Tables.rules).update({active:!r.active}).eq('id',r.id).eq('revision',r.revision).select('id'))),
+   button('Delete schedule',()=>removeRow(v4Tables.rules,r,'bill schedule (past payments remain)')));
+  if(!rows.length)n.append(el('p','No payments scheduled this month.','muted'));
+  else for(const x of rows){const state=billState(x),line=el('div',null,'bill-installment');line.append(el('strong',formatDate(x.due)),el('span',formatMoney(x.cents)+' · '+state,'muted'));if(state!=='Paid')line.append(button('Record payment',()=>pay(x),'primary write'));n.append(line);}
+ }
+ if(!v4.rules.length)empty(out,'Add your first recurring bill.');
+ if(!list.length)empty(up,'No scheduled bills this month.');
+}
 function planEditor(r){editor(r?'Edit leave scenario':'New leave scenario',[f('name','Scenario name','text',r?.name||'Feba’s leave'),f('start','Start date','date',r?.start_date||dateToday()),f('weeks','Weeks of leave','number',r?.weeks||5,{min:1,max:104,step:1}),moneyField('normal','Normal weekly take-home pay',r?.normal_weekly_cents,true),moneyField('leave','Expected weekly leave income',r?.leave_weekly_cents,true),moneyField('other','Other weekly household income',r?.other_weekly_cents,true),moneyField('expenses','Weekly household expenses',r?.expenses_weekly_cents,true)],d=>saveRow(v4Tables.plans,{name:clean(d.name),start_date:d.start,weeks:Number(d.weeks),normal_weekly_cents:cents(d.normal),leave_weekly_cents:cents(d.leave),other_weekly_cents:cents(d.other),expenses_weekly_cents:cents(d.expenses)},r));}
 byId('new-plan').onclick=()=>planEditor();
 function renderPlans(){const out=byId('plans');out.replaceChildren();for(const r of v4.plans){const loss=(r.normal_weekly_cents-r.leave_weekly_cents)*r.weeks,remaining=(r.leave_weekly_cents+r.other_weekly_cents-r.expenses_weekly_cents)*r.weeks;const n=item(out,r.name,formatDate(r.start_date)+' · '+r.weeks+' weeks',button('Edit',()=>planEditor(r)),button('Delete',()=>removeRow(v4Tables.plans,r,'leave scenario')));n.append(el('p','Projected household cash remaining: '+formatMoney(remaining)),el('p','Change in pay versus normal: '+formatMoney(-loss),'muted'),el('p','Suggested shortfall reserve: '+formatMoney(Math.max(0,-remaining)),'muted'));}if(!out.children.length)empty(out,'Create a scenario to estimate your family’s cash flow during leave.');}
@@ -540,8 +637,6 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkIdle(
 setInterval(checkIdle,5000);
 
 let calendarSelection='';
-function scheduledBills(){return v4.rules.filter(r=>r.active&&r.start_month<=monthKey(selectedMonth)).sort((a,b)=>a.due_day-b.due_day);}
-function billState(r){return entries.some(x=>x.recurring_id===r.id&&x.recurring_month===monthKey(selectedMonth))?'Paid':dueDate(r)<dateToday()?'Overdue':'Upcoming';}
 function renderCalendar(){
  const grid=byId('calendar-grid'),detail=byId('calendar-selection'),key=monthKey(selectedMonth),list=scheduledBills();
  if(!calendarSelection.startsWith(key+'-'))calendarSelection=selectedDate();
@@ -551,13 +646,13 @@ function renderCalendar(){
  for(let i=0;i<selectedMonth.getDay();i++)grid.append(el('span'));
  const end=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,0).getDate();
  for(let d=1;d<=end;d++){
-  const date=key+'-'+String(d).padStart(2,'0'),matches=list.filter(r=>dueDate(r)===date);
+  const date=key+'-'+String(d).padStart(2,'0'),matches=list.filter(r=>r.due===date);
   const b=button(String(d),()=>{calendarSelection=date;renderCalendar();},'cal-day');
   b.setAttribute('aria-pressed',String(date===calendarSelection));b.setAttribute('aria-label',date+(matches.length?' · '+matches.map(r=>r.name+' '+billState(r)).join(', '):''));
   const dots=el('span',null,'cal-dots');for(const state of new Set(matches.map(billState))) {const dot=el('i');dot.dataset.state=state;dots.append(dot);}b.append(dots);grid.append(b);
  }
  detail.replaceChildren(el('h2',formatDate(calendarSelection)));
- const day=list.filter(r=>dueDate(r)===calendarSelection);if(!day.length)empty(detail,'No scheduled bills on this day.');
+ const day=list.filter(r=>r.due===calendarSelection);if(!day.length)empty(detail,'No scheduled bills on this day.');
  for(const r of day){const state=billState(r);item(detail,r.name,formatMoney(r.cents)+' · '+state,...(state==='Paid'?[]:[button('Record payment',()=>pay(r),'primary write')]));}
  controls();
 }
