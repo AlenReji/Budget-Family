@@ -111,21 +111,55 @@ function debtAccountEditor(a){
   return saveRow(DEBT_TABLE,row,a);
  });
 }
+// Keep statement keys equal to the due month (the calendar, planner and database
+// already rely on this). The month being viewed is only the editor's starting point.
+function validDebtDate(date){
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<'0001-01-01')return false;
+ const parsed=new Date(date+'T00:00:00Z');
+ return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date;
+}
+function debtStatementChange(a,key,d){
+ const previous=debtStatements(a),s=previous[key],minimum=cents(d.minimum),extra=cents(d.extra);
+ if(d.minimum===''||!Number.isSafeInteger(minimum)||!Number.isSafeInteger(extra)||minimum<0||extra<0||minimum>99999999999||extra>99999999999||
+  !validDebtDate(d.due)||d.due.slice(0,7)<a.open_date.slice(0,7))return {error:'Enter valid amounts and a due date in or after the account opening month.'};
+ const target=d.due.slice(0,7);
+ const extraDate=extra>0?(d.extra_date||d.due):d.due;
+ if(!validDebtDate(extraDate)||extraDate.slice(0,7)!==target)return {error:'Choose an optional extra date in the same month as the minimum due date, or leave it blank to use the due date.'};
+ if(target!==key&&previous[target])return {error:'A statement already exists for '+target+'. Open that month to edit it; neither statement was changed.'};
+ const statements={...previous,[target]:{minimum_cents:minimum,due:d.due,extra_cents:extra,extra_date:extraDate,skip_extra:s?.skip_extra||false}};
+ const moved=!!s&&target!==key;
+ const row={statements};
+ let linked=0;
+ if(moved){
+  delete statements[key];
+  // Move links atomically with the statement, but do not change any actual payment dates or amounts.
+  const events=debtEvents(a).map(e=>{
+   if(e.kind!=='payment'||e.statement!==key)return e;
+   linked++;return {...e,statement:target};
+  });
+  if(linked)row.events=events;
+ }
+ return {target,row,moved,linked};
+}
 function debtStatementEditor(a,key=monthKey(selectedMonth)){
  if(!debtWrite())return;
- const s=debtStatements(a)[key],first=key+'-01';
- if(first< a.open_date.slice(0,7)+'-01')return;
+ const s=debtStatements(a)[key],first=a.open_date.slice(0,7)+'-01';
  editor('Statement · '+a.name,[
   f('minimum','Statement minimum due (CAD)','number',s?Number(s.minimum_cents)/100:'',{min:0,max:999999999.99,step:.01}),
-  f('due','Minimum payment due date','date',s?.due||'',{min:first,max:dateOn(key,31)}),
+  f('due','Minimum payment due date (sets repayment month)','date',s?.due||'',{min:first}),
   moneyField('extra','Optional extra plan (CAD)',s?.extra_cents,true),
-  f('extra_date','Optional extra planned date','date',s?.extra_date||'',{min:first,max:dateOn(key,31),required:false}),
- ],d=>{
+  f('extra_date','Optional extra date (same due month)','date',s?.extra_cents?s.extra_date:'',{min:first,required:false}),
+ ],async d=>{
   if(!debtWrite())return;
-  const minimum=cents(d.minimum),extra=cents(d.extra);
-  if(!Number.isSafeInteger(minimum)||!Number.isSafeInteger(extra)||minimum<0||extra<0||!d.due.startsWith(key+'-')||(d.extra_date&&!d.extra_date.startsWith(key+'-'))){msg('extra-error','Enter valid amounts and dates in the selected month.');return;}
-  const statements={...debtStatements(a),[key]:{minimum_cents:minimum,due:d.due,extra_cents:extra,extra_date:d.extra_date||d.due,skip_extra:s?.skip_extra||false}};
-  return saveRow(DEBT_TABLE,{statements},a);
+  const change=debtStatementChange(a,key,d);
+  if(change.error){msg('extra-error',change.error);return;}
+  if(change.moved&&!confirm('Move this statement to '+change.target+'?'+(change.linked?' '+change.linked+' linked payment(s) will follow; actual dates and amounts stay unchanged.':'')+' This updates the shared plan.'))return;
+  const token=epoch;
+  const ok=await saveRow(DEBT_TABLE,change.row,a);
+  if(ok&&token===epoch&&user&&change.target!==monthKey(selectedMonth)){
+   const [y,m]=change.target.split('-').map(Number);
+   selectedMonth.setFullYear(y,m-1,1);render();controls();
+  }
  });
 }
 function debtSkip(a,key){
