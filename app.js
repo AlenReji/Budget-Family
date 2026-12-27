@@ -96,11 +96,11 @@ const msg=(id,text)=>{const el=byId(id);el.textContent=text;el.hidden=!text;};
 const syncStatus=()=>navigator.onLine?'Synced · Shared family budget':'Offline · Last loaded values only. Reconnect to make changes.';
 function controls(){
   byId('refresh').disabled=!user||busy||fetching||!navigator.onLine;
-  const disabled=!user||busy||fetching||!navigator.onLine||!v4Ready;
+  const disabled=!user||busy||fetching||!navigator.onLine||!v4Ready||!debtReady;
   for(const id of ['add','add-activity','add-baby','import','prev','next','new-goal','new-check','new-rule','new-salary-rule','new-plan','upload-receipt'])if(byId(id))byId(id).disabled=disabled;
   for(const el of document.querySelectorAll('.edit,.write,#entry-form button[type=submit],#delete,#extra-form button[type=submit]'))el.disabled=disabled;
   for(const el of document.querySelectorAll('#new-limit,#limit-rows button'))el.disabled=disabled||!limitsReady;
-  settingsControls(disabled);
+  settingsControls(disabled);debtControls(disabled);
 }
 function hideDashboard(){
   epoch++;user=null;entries=[];editingId=null;editingRevision=null;pendingImport=null;
@@ -169,17 +169,17 @@ async function load(){
  if(!user||fetching||(busy&&!byId('signin').disabled)||!navigator.onLine)return;
  fetching=true;controls();status('Syncing…');const token=epoch;
  try{
-  const results=await Promise.all([allRows(TABLE),...Object.values(v4Tables).map(allRows),allRows(LIMIT_TABLE).then(rows=>({rows})).catch(()=>null),allRows(PROFILE_TABLE).then(rows=>({rows})).catch(()=>null)]);
+  const results=await Promise.all([allRows(TABLE),...Object.values(v4Tables).map(allRows),allRows(LIMIT_TABLE).then(rows=>({rows})).catch(()=>null),allRows(PROFILE_TABLE).then(rows=>({rows})).catch(()=>null),allRows(DEBT_TABLE)]);
   if(token!==epoch)return;
   entries=results[0];Object.keys(v4Tables).forEach((k,i)=>v4[k]=results[i+1]);v4Ready=true;
-  const limitResult=results[results.length-2];limitsReady=!!limitResult;if(limitResult)budgetLimits=limitResult.rows;
-  const profileResult=results[results.length-1];const record=profileResult?.rows.find(r=>r.id===PROFILE_ID);profileReady=!!record;if(record)familyProfile=record;
+  debts=results[results.length-1];debtReady=true;const limitResult=results[results.length-3];limitsReady=!!limitResult;if(limitResult)budgetLimits=limitResult.rows;
+  const profileResult=results[results.length-2];const record=profileResult?.rows.find(r=>r.id===PROFILE_ID);profileReady=!!record;if(record)familyProfile=record;
   lastSync=new Date();byId('last-sync').textContent='Last financial sync: '+lastSync.toLocaleString('en-CA');
   renderProfile();renderPrivacy();render();status(syncStatus());msg('storage-error','');
- }catch{if(token===epoch){limitsReady=false;profileReady=false;renderProfile();renderLimits();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync. Check the 5.5 salary migration and try Sync now.');}}
+ }catch{if(token===epoch){debtReady=false;limitsReady=false;profileReady=false;renderProfile();renderLimits();renderDebt();status('Sync unavailable. Showing last successfully loaded records.');msg('storage-error','Unable to sync all financial records. Check the 5.6 debt database upgrade and connection, then Sync now. Displayed balances may be stale; editing is disabled.');}}
  finally{fetching=false;controls();}
 }
-function editAllowed(){return !!user&&v4Ready&&!busy&&!fetching&&navigator.onLine;}
+function editAllowed(){return !!user&&v4Ready&&debtReady&&!busy&&!fetching&&navigator.onLine;}
 byId('add').addEventListener('click',()=>{if(editAllowed())openEntry();});
 byId('cancel').addEventListener('click',()=>dialog.close());
 byId('refresh').addEventListener('click',load);
@@ -222,8 +222,8 @@ byId('delete').addEventListener('click',async()=>{
   if(await persist(()=>api.from(TABLE).delete().eq('id',editingId).eq('revision',editingRevision).select('id'))&&user){dialog.close();await load();}
 });
 byId('export').addEventListener('click',()=>{
-  if(!user||!v4Ready||fetching||busy||prefs.privacy)return;const payload={version:1,entries:monthEntries().map(({id,type,description,cents,date,person,category})=>({id,type,description,cents,date,person,category}))};
-  const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='Family-budget-'+monthKey(selectedMonth)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);msg('backup-status','Unencrypted transaction backup prepared. Goals, schedules, checklists, leave plans and receipt files are not included. Budget limits are not included. Keep it private.');
+  if(!user||!v4Ready||!debtReady||fetching||busy||prefs.privacy)return;const payload={version:1,entries:entries.filter(x=>x.date.slice(0,7)===monthKey(selectedMonth)).map(({id,type,description,cents,date,person,category})=>({id,type,description,cents,date,person,category}))};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='Family-budget-'+monthKey(selectedMonth)+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);msg('backup-status','Unencrypted transaction backup prepared. Goals, schedules, checklists, leave plans and receipt files are not included. Budget limits and debt accounts (including credit purchases and payments) are not included. Keep it private.');
 });
 function validList(list){
   if(!Array.isArray(list)||!list.every(validEntry)||new Set(list.map(x=>x.id)).size!==list.length||list.length>5000)throw Error('Invalid backup, or more than 5,000 entries.');
@@ -271,7 +271,7 @@ const categories=['General','Housing','Utilities','Groceries','Dining','Transpor
 const babyCats=categories.filter(x=>x.startsWith('Baby ·'));
 const isBaby=x=>x.type!=='salary'&&(x.category||'').startsWith('Baby ·');
 const sum=(rows,key='cents')=>rows.reduce((n,x)=>n+Number(x[key]||0),0);
-const monthEntries=()=>entries.filter(x=>x.date.slice(0,7)===monthKey(selectedMonth));
+const monthEntries=()=>financialEntries().filter(x=>x.date.slice(0,7)===monthKey(selectedMonth));
 const monthSavings=()=>v4.savings.filter(x=>x.date.slice(0,7)===monthKey(selectedMonth));
 const dateToday=()=>monthKey(new Date())+'-'+String(new Date().getDate()).padStart(2,'0');
 const selectedDate=()=>monthKey(selectedMonth)===dateToday().slice(0,7)?dateToday():monthKey(selectedMonth)+'-01';
@@ -284,9 +284,9 @@ function item(parent,title,detail,...actions){const n=el('div',null,'item');cons
 function progress(parent,value,max){const bar=el('div',null,'progress');const fill=el('span');fill.style.width=Math.max(0,Math.min(100,max?value/max*100:0))+'%';bar.append(fill);parent.append(bar);}
 function chart(parent,groups){parent.replaceChildren();const max=Math.max(1,...Object.values(groups));if(!Object.keys(groups).length)empty(parent,'No spending this month.');for(const [name,amount] of Object.entries(groups).sort((a,b)=>b[1]-a[1])){const line=el('div',null,'barline');line.append(el('span',name),el('strong',formatMoney(amount)));progress(line,amount,max);parent.append(line);}}
 function options(select,values){select.replaceChildren(...values.map(x=>{const n=el('option',x);n.value=x;return n;}));}
-options(byId('entry-category'),categories);for(const c of categories){const n=el('option',c);n.value=c;byId('filter-category').append(n);}
+options(byId('entry-category'),categories);for(const c of [...categories,'Debt interest','Debt payment']){const n=el('option',c);n.value=c;byId('filter-category').append(n);}
 async function allRows(table){const rows=[];for(let offset=0;offset<50000;offset+=500){const {data,error}=await api.from(table).select('*').order('id',{ascending:true}).range(offset,offset+499);if(error)throw error;rows.push(...data);if(data.length<500)return rows;}throw Error('Record limit reached');}
-function clearV4(){clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[],salaryRules:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','salary-rules','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';setRecurringTab('bills');tab('home');resetActivityFilters(false);msg('family-error','');}
+function clearV4(){clearDebt();clearSettings();clearLimits();v4={goals:[],savings:[],checklist:[],rules:[],plans:[],salaryRules:[]};v4Ready=false;extraSave=null;receiptEntry=null;for(const id of ['goals','savings-history','baby-spend','checklist','rules','plans','analytics','salary-rules','receipt-list','extra-fields','print-report','balance-explain','salary-split','previous-comparison','check-summary','baby-total','savings-total','saved-total','receipt-caption','receipt-status','spend-total','spend-legend','income-breakdown','savings-rate','month-delta','year-trend','calendar-total','calendar-grid','calendar-selection'])byId(id).replaceChildren();calendarSelection='';byId('spend-donut').style.background='';byId('spend-donut').setAttribute('aria-label','Spending breakdown');byId('receipt-file').value='';setRecurringTab('bills');tab('home');resetActivityFilters(false);msg('family-error','');}
 function tab(name){activePanel=name;for(const b of document.querySelectorAll('[data-tab]')){const active=b.dataset.tab===name;b.setAttribute('aria-selected',String(active));byId('panel-'+b.dataset.tab).hidden=!active;}renderPrivacy();}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 // Local presentation state; changing tabs never modifies schedule data.
@@ -316,27 +316,27 @@ for(const name of recurringTabs){
 }
 
 function stats(rows){return {income:sum(rows.filter(x=>x.type==='salary')),bills:sum(rows.filter(x=>x.type==='bill'&&!isBaby(x))),expenses:sum(rows.filter(x=>x.type==='expense'&&!isBaby(x))),baby:sum(rows.filter(isBaby))};}
-function totalsForMonth(){const key=monthKey(selectedMonth),rows=monthEntries(),m=stats(rows);const transfers=sum(monthSavings());const carry=entries.filter(x=>x.date.slice(0,7)<key).reduce((a,x)=>a+signed(x),0)-sum(v4.savings.filter(x=>x.date.slice(0,7)<key));return {...m,transfers,carry,available:carry+m.income-m.bills-m.expenses-m.baby-transfers,saved:sum(v4.savings.filter(x=>x.date.slice(0,7)<=key))};}
+function totalsForMonth(){const key=monthKey(selectedMonth),rows=monthEntries(),m=stats(rows);const transfers=sum(monthSavings()),creditCosts=sum(rows.filter(x=>x.debtAccount)),debtPayments=debtCashPayments(e=>e.date.slice(0,7)===key);const carry=entries.filter(x=>x.date.slice(0,7)<key).reduce((a,x)=>a+signed(x),0)-sum(v4.savings.filter(x=>x.date.slice(0,7)<key))-debtCashPayments(e=>e.date.slice(0,7)<key);return {...m,transfers,carry,creditCosts,debtPayments,available:carry+m.income-m.bills-m.expenses-m.baby-transfers+creditCosts-debtPayments,saved:sum(v4.savings.filter(x=>x.date.slice(0,7)<=key))};}
 function renderV4(){
  if(!v4Ready)return;
  const key=monthKey(selectedMonth),rows=monthEntries(),m=totalsForMonth();
  byId('month').textContent=monthLabel.format(selectedMonth);
  for(const [id,val] of Object.entries({'remaining':m.available,'salary-total':m.income,'bill-total':m.bills,'expense-total':m.expenses,'baby-total':m.baby,'savings-total':m.transfers,'saved-total':m.saved}))byId(id).textContent=formatMoney(val);
- byId('balance-explain').textContent='Opening balance '+formatMoney(m.carry);
+ byId('balance-explain').textContent='Opening balance '+formatMoney(m.carry)+(m.debtPayments||m.creditCosts?' · Debt payments '+formatMoney(m.debtPayments)+' · Credit spending '+formatMoney(m.creditCosts):'');
  const groups={};for(const r of rows.filter(x=>x.type!=='salary')){const k=r.category==='General'?(r.type==='bill'?'Bills · General':'Expenses · General'):r.category;groups[k]=(groups[k]||0)+Number(r.cents);}chart(byId('analytics'),groups);
  byId('salary-split').textContent=['Alen','Feba','Shared'].map(p=>displayPerson(p)+' income: '+formatMoney(sum(rows.filter(r=>r.type==='salary'&&r.person===p)))).join(' · ');
- const prior=new Date(selectedMonth);prior.setMonth(prior.getMonth()-1);const pm=stats(entries.filter(r=>r.date.slice(0,7)===monthKey(prior)));
+ const prior=new Date(selectedMonth);prior.setMonth(prior.getMonth()-1);const pm=stats(financialEntries().filter(r=>r.date.slice(0,7)===monthKey(prior)));
  byId('previous-comparison').textContent='Spending this month: '+formatMoney(m.bills+m.expenses+m.baby)+' · Previous month: '+formatMoney(pm.bills+pm.expenses+pm.baby);
- renderActivity();renderGoals();renderBaby();renderRules();renderPlans();renderLimits();renderNewAnalytics(m,rows,pm);renderCalendar();
+ renderActivity();renderGoals();renderBaby();renderRules();renderPlans();renderLimits();renderNewAnalytics(m,rows,pm);renderCalendar();renderDebt();
 }
 const activityFilterIds=['search','filter-type','filter-person','filter-category'];
 function resetActivityFilters(refresh=true){for(const id of activityFilterIds)byId(id).value='';byId('reset-filters').disabled=true;if(refresh)renderActivity();}
 function renderActivity(){
  byId('reset-filters').disabled=!activityFilterIds.some(id=>byId(id).value!=='');
  if(!v4Ready)return;const q=byId('search').value.toLowerCase().trim(),type=byId('filter-type').value,person=byId('filter-person').value,category=byId('filter-category').value;
- const rows=monthEntries().filter(x=>(!q||[x.description,x.category,x.person,displayPerson(x.person),x.date,formatDate(x.date)].join(' ').toLowerCase().includes(q))&&(!type||x.type===type)&&(!person||x.person===person)&&(!category||x.category===category)).sort((a,b)=>b.date.localeCompare(a.date));
+ const rows=[...monthEntries(),...debtPaymentEntries().filter(e=>e.date.slice(0,7)===monthKey(selectedMonth))].filter(x=>(!q||[x.description,x.category,x.person,displayPerson(x.person),x.date,formatDate(x.date)].join(' ').toLowerCase().includes(q))&&(!type||x.type===type)&&(!person||x.person===person)&&(!category||x.category===category)).sort((a,b)=>b.date.localeCompare(a.date));
  const out=byId('entries');out.replaceChildren();byId('empty').hidden=rows.length>0;
- for(const r of rows){const li=el('li',null,'entry'),info=el('div',null,'entry-info');info.append(el('strong',r.description),el('small',labels[r.type]+' · '+displayPerson(r.person)+' · '+r.category+' · '+formatDate(r.date)));li.append(info,el('span',(r.type==='salary'?'+':'')+formatMoney(signed(r)),'entry-money'+(r.type==='salary'?' income':'')),button('Edit',()=>{if(editAllowed())openEntry(r);},'edit'));out.append(li);}
+ for(const r of rows){const li=el('li',null,'entry'),info=el('div',null,'entry-info');info.append(el('strong',r.description),el('small',(r.type==='debt-payment'?'Debt payment':r.debtAccount?'Credit expense':labels[r.type])+' · '+displayPerson(r.person)+' · '+r.category+' · '+formatDate(r.date)));li.append(info,el('span',(r.type==='salary'?'+':'')+formatMoney(signed(r)),'entry-money'+(r.type==='salary'?' income':'')),button('Edit',()=>{if(editAllowed()){if(r.debtAccount){const a=debts.find(x=>x.id===r.debtAccount),e=debtEvents(a).find(x=>x.id===r.debtEvent);debtEventEditor(a,e.kind,e);}else openEntry(r);}},'edit'));out.append(li);}
  controls();
 }
 for(const id of activityFilterIds)byId(id).addEventListener(id==='search'?'input':'change',renderActivity);
@@ -526,7 +526,7 @@ byId('close-receipts').onclick=()=>byId('receipt-dialog').close();
 byId('receipt-dialog').addEventListener('close',()=>{receiptEntry=null;byId('receipt-file').value='';byId('receipt-list').replaceChildren();msg('receipt-status','');});
 async function loadReceipts(){const id=receiptEntry,token=epoch;if(!id||!user)return;msg('receipt-status','Loading…');try{const {data,error}=await api.storage.from(BUCKET).list(id,{limit:100,sortBy:{column:'name',order:'asc'}});if(error)throw error;if(token!==epoch||id!==receiptEntry)return;const out=byId('receipt-list');out.replaceChildren();for(const r of data){const path=id+'/'+r.name;item(out,r.name.slice(37)||'Receipt','Private file',button('Download',async()=>{if(!user)return;const t=epoch;try{const {data,error}=await api.storage.from(BUCKET).download(path);if(error)throw error;if(t===epoch&&receiptEntry===id)downloadBlob(data,r.name.slice(37)||'receipt');}catch{if(t===epoch)msg('receipt-status','Download failed.');}},'secondary'),button('Remove',async()=>{if(!editAllowed()||!confirm('Remove this receipt?'))return;busy=true;controls();try{const {error}=await api.storage.from(BUCKET).remove([path]);if(error)throw error;if(token===epoch)await loadReceipts();}catch{if(token===epoch)msg('receipt-status','Removal not confirmed.');}finally{busy=false;controls();}}));}msg('receipt-status',data.length?'':'No receipts attached.');controls();}catch{if(token===epoch)msg('receipt-status','Unable to load receipts.');}}
 byId('upload-receipt').onclick=async()=>{if(!editAllowed()||!receiptEntry)return;const file=byId('receipt-file').files[0],id=receiptEntry,token=epoch;if(!file||file.size>10485760||!['image/jpeg','image/png','image/webp','application/pdf'].includes(file.type)){msg('receipt-status','Choose a JPG, PNG, WebP or PDF under 10 MB.');return;}busy=true;controls();try{const path=id+'/'+crypto.randomUUID()+'-'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(-100);const {error}=await api.storage.from(BUCKET).upload(path,file,{contentType:file.type,upsert:false});if(error)throw error;if(token===epoch&&receiptEntry===id){byId('receipt-file').value='';await loadReceipts();}}catch{if(token===epoch)msg('receipt-status','Upload not confirmed. Check receipt list before retrying.');}finally{busy=false;controls();}};
-byId('report').onclick=()=>{if(!user||!v4Ready||fetching||busy||prefs.privacy)return;const p=byId('print-report'),m=totalsForMonth();p.replaceChildren(el('h1','Budget Family · '+monthLabel.format(selectedMonth)),el('p','Private monthly report · CAD'),el('h2','Summary'));const values=[['Opening balance',m.carry],['Salary',m.income],['Bills',m.bills],['Other expenses',m.expenses],['Baby expenses',m.baby],['Net savings transfers',m.transfers],['Available balance',m.available],['Total saved',m.saved]];for(const [k,v] of values)p.append(el('p',k+': '+formatMoney(v)));p.append(el('h2','Transactions'));const table=el('table'),thead=el('thead'),head=el('tr');for(const k of ['Date','Description','Person','Category','Amount'])head.append(el('th',k));thead.append(head);table.append(thead);const tbody=el('tbody');for(const r of monthEntries().sort((a,b)=>a.date.localeCompare(b.date))){const row=el('tr');for(const x of [formatDate(r.date),r.description,displayPerson(r.person),r.category,formatMoney(signed(r))])row.append(el('td',x));tbody.append(row);}table.append(tbody);p.append(table,el('h2','Savings transfers'));for(const r of monthSavings())p.append(el('p',formatDate(r.date)+' · '+(v4.goals.find(g=>g.id===r.goal_id)?.name||'Goal')+' · '+formatMoney(r.cents)));appendLimitsReport(p);window.print();};
+byId('report').onclick=()=>{if(!user||!v4Ready||!debtReady||fetching||busy||prefs.privacy)return;const p=byId('print-report'),m=totalsForMonth();p.replaceChildren(el('h1','Budget Family · '+monthLabel.format(selectedMonth)),el('p','Private monthly report · CAD'),el('h2','Summary'));const values=[['Opening balance',m.carry],['Salary',m.income],['Bills',m.bills],['Other expenses',m.expenses],['Baby expenses',m.baby],['Net savings transfers',m.transfers],['Available balance',m.available],['Total saved',m.saved]];if(m.creditCosts||m.debtPayments)values.splice(6,0,['Credit-financed spending (not cash outflow)',m.creditCosts],['Debt repayments (cash outflow)',m.debtPayments]);for(const [k,v] of values)p.append(el('p',k+': '+formatMoney(v)));p.append(el('h2','Transactions'));const table=el('table'),thead=el('thead'),head=el('tr');for(const k of ['Date','Description','Person','Category','Amount'])head.append(el('th',k));thead.append(head);table.append(thead);const tbody=el('tbody');for(const r of monthEntries().sort((a,b)=>a.date.localeCompare(b.date))){const row=el('tr');for(const x of [formatDate(r.date),r.description,displayPerson(r.person),r.category,formatMoney(signed(r))])row.append(el('td',x));tbody.append(row);}table.append(tbody);p.append(table,el('h2','Savings transfers'));for(const r of monthSavings())p.append(el('p',formatDate(r.date)+' · '+(v4.goals.find(g=>g.id===r.goal_id)?.name||'Goal')+' · '+formatMoney(r.cents)));appendLimitsReport(p);appendDebtReport(p);window.print();};
 window.addEventListener('afterprint',()=>byId('print-report').replaceChildren());
 // Version 5.1: separate monthly, shared spending limits. No transaction writes.
 const LIMIT_TABLE='family_budget_limits';
@@ -574,7 +574,7 @@ function renderLimits(){
 function limitEditor(r){
  if(!limitsReady||!editAllowed())return;
  const key=monthKey(selectedMonth),used=new Set(monthLimits().map(x=>x.category));
- const available=[...new Set([...categories.filter(c=>!c.startsWith('Baby ·')),'Baby expenses',...entries.filter(x=>x.type!=='salary').map(budgetCategory)])].filter(c=>!used.has(c)).sort();
+ const available=[...new Set([...categories.filter(c=>!c.startsWith('Baby ·')),'Baby expenses','Debt interest',...financialEntries().filter(x=>x.type!=='salary').map(budgetCategory)])].filter(c=>!used.has(c)).sort();
  if(!r&&!available.length){msg('limit-error','Every existing category already has a limit this month.');return;}
  msg('limit-error','');
  const fields=r?[moneyField('amount','Monthly limit (CAD)',r.limit_cents)]:[f('category','Category','select',available[0],{options:available}),moneyField('amount','Monthly limit (CAD)')];
@@ -648,7 +648,7 @@ function settingsControls(disabled){
  byId('settings-reset').disabled=!user||busy||!navigator.onLine;
  byId('settings-sync').disabled=byId('refresh').disabled;
  for(const [id,original] of [['settings-export','export'],['settings-import','import'],['settings-report','report']]){
-   byId(id).disabled=!user||!v4Ready||busy||fetching||prefs.privacy||(original==='import'&&disabled);
+   byId(id).disabled=!user||!v4Ready||busy||fetching||prefs.privacy||!debtReady||(original==='import'&&disabled);
  }
 }
 byId('pref-currency').value=prefs.currency;
@@ -727,20 +727,23 @@ let calendarSelection='';
 function renderCalendar(){
  const grid=byId('calendar-grid'),detail=byId('calendar-selection'),key=monthKey(selectedMonth),billList=scheduledBills(),incomeList=scheduledIncome(),list=[...billList,...incomeList];
  if(!calendarSelection.startsWith(key+'-'))calendarSelection=selectedDate();
+ const debtList=debtDueList(key);const debtExtra=debtList.filter(d=>!d.skip_extra&&d.extra_cents>0&&d.logged<Number(d.minimum_cents)+Number(d.extra_cents));
  const pending=billList.filter(r=>billState(r)!=='Paid'),incomePending=incomeList.filter(r=>!billPayment(r));
- byId('calendar-total').textContent=formatMoney(sum(pending))+' bills remaining · '+pending.length+' unpaid'+(incomeList.length?' · '+formatMoney(sum(incomePending))+' income expected':'');
+ byId('calendar-total').textContent=formatMoney(sum(pending))+' bills remaining · '+pending.length+' unpaid'+(incomeList.length?' · '+formatMoney(sum(incomePending))+' income expected':'')+(debtList.length?' · '+formatMoney(sum(debtList,'remaining'))+' debt minimums remaining':'');
  grid.replaceChildren();for(const d of ['S','M','T','W','T','F','S'])grid.append(el('span',d,'cal-week'));
  for(let i=0;i<selectedMonth.getDay();i++)grid.append(el('span'));
  const end=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,0).getDate();
  for(let d=1;d<=end;d++){
-  const date=key+'-'+String(d).padStart(2,'0'),matches=list.filter(r=>r.due===date);
+  const date=key+'-'+String(d).padStart(2,'0'),matches=list.filter(r=>r.due===date),debtMatches=debtList.filter(r=>r.due===date),extraMatches=debtExtra.filter(r=>r.extra_date===date);
   const b=button(String(d),()=>{calendarSelection=date;renderCalendar();},'cal-day');
-  b.setAttribute('aria-pressed',String(date===calendarSelection));b.setAttribute('aria-label',date+(matches.length?' · '+matches.map(r=>r.name+' '+(r.salary?incomeState(r):billState(r))).join(', '):''));
-  const dots=el('span',null,'cal-dots');for(const state of new Set(matches.map(r=>r.salary?(billPayment(r)?'Received':'Expected'):billState(r)))) {const dot=el('i');dot.dataset.state=state;dots.append(dot);}b.append(dots);grid.append(b);
+  b.setAttribute('aria-pressed',String(date===calendarSelection));b.setAttribute('aria-label',date+(matches.length?' · '+matches.map(r=>r.name+' '+(r.salary?incomeState(r):billState(r))).join(', '):'')+debtMatches.map(x=>' · '+x.account.name+' minimum '+debtStatus(x)).join('')+extraMatches.map(x=>' · '+x.account.name+' optional extra').join(''));
+  const dots=el('span',null,'cal-dots');for(const state of new Set(matches.map(r=>r.salary?(billPayment(r)?'Received':'Expected'):billState(r)).concat(debtMatches.map(debtStatus),extraMatches.map(()=> 'Debt extra')))) {const dot=el('i');dot.dataset.state=state;dots.append(dot);}b.append(dots);grid.append(b);
  }
  detail.replaceChildren(el('h2',formatDate(calendarSelection)));
- const day=list.filter(r=>r.due===calendarSelection);if(!day.length)empty(detail,'No scheduled bills or paycheques on this day.');
+ const day=list.filter(r=>r.due===calendarSelection);const debtDay=debtList.filter(r=>r.due===calendarSelection),extraDay=debtExtra.filter(r=>r.extra_date===calendarSelection);if(!day.length&&!debtDay.length&&!extraDay.length)empty(detail,'No scheduled bills, paycheques or debt payments on this day.');
  for(const r of day){item(detail,r.name,(r.salary?'Income · ':'Bill · ')+formatMoney(r.cents)+' · '+paymentStatusDetail(r),paymentAction(r));}
+ for(const d of debtDay)item(detail,d.account.name,'Debt minimum · '+formatMoney(d.remaining)+' remaining · '+debtStatus(d),button(d.remaining?'Record payment':'View debt',()=>d.remaining?debtEventEditor(d.account,'payment',null,d.remaining,key):tab('debt')));
+ for(const d of extraDay)item(detail,d.account.name,'Optional extra · '+formatMoney(Math.min(d.extra_cents,Number(d.minimum_cents)+Number(d.extra_cents)-d.logged)),button('View plan',()=>tab('debt'),'secondary'));
  controls();
 }
 function renderNewAnalytics(m,rows,pm){
@@ -754,12 +757,13 @@ function renderNewAnalytics(m,rows,pm){
  byId('savings-rate').textContent=m.income?(m.transfers/m.income*100).toFixed(1)+'%':'—';
  const split=byId('income-breakdown');split.replaceChildren();for(const p of ['Alen','Feba','Shared']){const line=el('div',null,'donut-row');line.append(el('span',displayPerson(p)),el('strong',formatMoney(sum(rows.filter(r=>r.type==='salary'&&r.person===p)))));split.append(line);}
  const prior=pm.bills+pm.expenses+pm.baby;byId('month-delta').textContent=prior?((total-prior)/prior*100>=0?'+':'')+((total-prior)/prior*100).toFixed(1)+'% vs previous month':'No spending recorded last month';
- const year=selectedMonth.getFullYear(), trend=byId('year-trend');trend.replaceChildren();const values=Array.from({length:12},(_,i)=>{const date=new Date(year,i,1);const v=stats(entries.filter(r=>r.date.startsWith(monthKey(date))));return {month:date.toLocaleString('en-CA',{month:'short'}),value:v.bills+v.expenses+v.baby};});const max=Math.max(1,...values.map(v=>v.value));for(const v of values){const col=el('div',null,'year-col'),bar=el('div',null,'year-bar');bar.style.height=(v.value/max*100)+'%';col.setAttribute('aria-label',v.month+' '+formatMoney(v.value));col.title=v.month+' '+formatMoney(v.value);const holder=el('div',null,'year-track');holder.append(bar);col.append(holder,el('small',v.month));trend.append(col);}
+ const year=selectedMonth.getFullYear(), trend=byId('year-trend');trend.replaceChildren();const values=Array.from({length:12},(_,i)=>{const date=new Date(year,i,1);const v=stats(financialEntries().filter(r=>r.date.startsWith(monthKey(date))));return {month:date.toLocaleString('en-CA',{month:'short'}),value:v.bills+v.expenses+v.baby};});const max=Math.max(1,...values.map(v=>v.value));for(const v of values){const col=el('div',null,'year-col'),bar=el('div',null,'year-bar');bar.style.height=(v.value/max*100)+'%';col.setAttribute('aria-label',v.month+' '+formatMoney(v.value));col.title=v.month+' '+formatMoney(v.value);const holder=el('div',null,'year-track');holder.append(bar);col.append(holder,el('small',v.month));trend.append(col);}
 }
 
 byId('calendar-bills').onclick=()=>{tab('bills');window.scrollTo({top:0,behavior:'auto'});};
 
-clearV4();
+initDebt();clearV4();
 
 start();
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
