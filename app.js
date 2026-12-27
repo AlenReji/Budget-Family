@@ -616,13 +616,15 @@ function changeBottomNavSlot(slots,index,next){
  result[index]=next;
  return result;
 }
-const prefs={currency:'symbol',date:'short',privacy:false,lock:'0',bottomNav:[...NAV_DEFAULT]};
+const normalizeHeaderPerson=value=>['Alen','Feba','family'].includes(value)?value:'family';
+const prefs={currency:'symbol',date:'short',privacy:false,lock:'0',bottomNav:[...NAV_DEFAULT],headerPerson:'family'};
 try{
  const stored=JSON.parse(localStorage.getItem('budget-family-device-v52')||'{}')||{};
  if(['symbol','code'].includes(stored.currency))prefs.currency=stored.currency;
  if(['short','long','iso'].includes(stored.date))prefs.date=stored.date;
  prefs.privacy=stored.privacy===true;
  prefs.bottomNav=normalizeBottomNav(stored.bottomNav);
+ prefs.headerPerson=normalizeHeaderPerson(stored.headerPerson);
  if(['0','1','5','10','15','30'].includes(stored.lock))prefs.lock=stored.lock;
 }catch{}
 const savePrefs=()=>{try{localStorage.setItem('budget-family-device-v52',JSON.stringify(prefs));}catch{}};
@@ -657,6 +659,26 @@ function initBottomNav(){
 const currentProfile=()=>familyProfile||profileDefaults;
 const warningThreshold=()=>Number(currentProfile().warning_percent)||80;
 const displayPerson=person=>person==='Alen'?currentProfile().alen_name:person==='Feba'?currentProfile().feba_name:person;
+// Personal presentation only: neither shared authentication nor record ownership changes.
+function renderDeviceName(){
+ const p=currentProfile(),name=normalizeHeaderPerson(prefs.headerPerson);
+ const names=p.alen_name+' & '+p.feba_name;
+ byId('family-brand-names').textContent=name==='family'?names:displayPerson(name);
+ const select=byId('pref-header-person');
+ if(select){
+  select.options[0].textContent=names;
+  select.options[1].textContent=p.alen_name;
+  select.options[2].textContent=p.feba_name;
+  select.value=name;
+ }
+}
+function initDeviceName(){
+ const select=byId('pref-header-person');
+ if(select)select.onchange=()=>{
+  prefs.headerPerson=normalizeHeaderPerson(select.value);savePrefs();renderDeviceName();lastActivity=Date.now();
+ };
+ renderDeviceName();
+}
 function formatDate(value){
  if(!value)return '';
  if(prefs.date==='iso')return value;
@@ -671,7 +693,8 @@ function renderProfile(){
  const p=currentProfile(),names=p.alen_name+' & '+p.feba_name;
  const avatar=typeof p.avatar==='string'&&p.avatar.length<=100000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.avatar)?p.avatar:'./icon-180.png';
  for(const id of ['family-brand-title','profile-title'])byId(id).textContent=p.family_name;
- for(const id of ['family-brand-names','profile-names'])byId(id).textContent=names;
+ byId('profile-names').textContent=names;
+ renderDeviceName();
  for(const id of ['family-brand-avatar','profile-avatar'])byId(id).src=avatar;
  byId('profile-email').textContent=user?.email||'';
  msg('profile-note',p.household_note);
@@ -810,7 +833,7 @@ function renderNewAnalytics(m,rows,pm){
 
 byId('calendar-bills').onclick=()=>{tab('bills');window.scrollTo({top:0,behavior:'auto'});};
 
-initBottomNav();initDebt();clearV4();
+initBottomNav();initDeviceName();initDebt();clearV4();
 
 start();
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
