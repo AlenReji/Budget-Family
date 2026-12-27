@@ -597,15 +597,63 @@ const PROFILE_TABLE='family_profile';
 const PROFILE_ID='00000000-0000-4000-8000-000000000052';
 const profileDefaults={family_name:'Family Budget',alen_name:'Alen',feba_name:'Feba',household_note:'',avatar:'',warning_percent:80};
 let profileDraft=null,familyProfile=null,profileReady=false,profileProcessing=false,lastSync=null,activePanel='home',lastActivity=Date.now();
-const prefs={currency:'symbol',date:'short',privacy:false,lock:'0'};
+// Device-only bottom navigation preferences.
+const NAV_DEFAULT=Object.freeze(['home','activity','savings','baby']);
+const NAV_PAGES=Object.freeze({
+ home:['Home','Home'],activity:['Activity','Activity'],savings:['Savings','Savings'],baby:['Baby','Baby'],
+ analytics:['Analytics','Analytics'],calendar:['Bill & pay calendar','Calendar'],limits:['Budget limits','Limits'],
+ bills:['Recurring bills & income','Bills'],debt:['Debt Centre','Debt'],plan:['Leave planner','Leave']
+});
+const isNavPage=name=>typeof name==='string'&&Object.prototype.hasOwnProperty.call(NAV_PAGES,name);
+function normalizeBottomNav(value){
+ return Array.isArray(value)&&value.length===4&&value.every(isNavPage)&&new Set(value).size===4?[...value]:[...NAV_DEFAULT];
+}
+function changeBottomNavSlot(slots,index,next){
+ const result=normalizeBottomNav(slots);
+ if(!Number.isInteger(index)||index<0||index>=result.length||!isNavPage(next))return result;
+ const previous=result.indexOf(next);
+ if(previous!==-1)result[previous]=result[index];
+ result[index]=next;
+ return result;
+}
+const prefs={currency:'symbol',date:'short',privacy:false,lock:'0',bottomNav:[...NAV_DEFAULT]};
 try{
  const stored=JSON.parse(localStorage.getItem('budget-family-device-v52')||'{}')||{};
  if(['symbol','code'].includes(stored.currency))prefs.currency=stored.currency;
  if(['short','long','iso'].includes(stored.date))prefs.date=stored.date;
  prefs.privacy=stored.privacy===true;
+ prefs.bottomNav=normalizeBottomNav(stored.bottomNav);
  if(['0','1','5','10','15','30'].includes(stored.lock))prefs.lock=stored.lock;
 }catch{}
 const savePrefs=()=>{try{localStorage.setItem('budget-family-device-v52',JSON.stringify(prefs));}catch{}};
+function renderBottomNav(){
+ const nav=document.querySelector('.tabs'),more=nav.querySelector('.more'),menu=more.querySelector('.more-menu');
+ const buttons=new Map([...nav.querySelectorAll('[data-tab]')].map(b=>[b.dataset.tab,b]));
+ const slots=normalizeBottomNav(prefs.bottomNav);
+ for(const name of slots){
+  const b=buttons.get(name);b.classList.add('tab');b.querySelector('span').textContent=NAV_PAGES[name][1];
+  b.setAttribute('aria-label',NAV_PAGES[name][0]);nav.insertBefore(b,more);
+ }
+ for(const name of Object.keys(NAV_PAGES)){
+  if(slots.includes(name))continue;
+  const b=buttons.get(name);b.classList.remove('tab');b.querySelector('span').textContent=NAV_PAGES[name][0];
+  b.setAttribute('aria-label',NAV_PAGES[name][0]);menu.append(b);
+ }
+ slots.forEach((name,index)=>{byId('pref-nav-'+(index+1)).value=name;});
+ more.open=false;
+}
+function initBottomNav(){
+ if(!byId('pref-nav-reset'))return;
+ NAV_DEFAULT.forEach((_,index)=>{
+  const select=byId('pref-nav-'+(index+1));
+  for(const [name,[label]] of Object.entries(NAV_PAGES)){
+   const option=document.createElement('option');option.value=name;option.textContent=label;select.append(option);
+  }
+  select.onchange=()=>{prefs.bottomNav=changeBottomNavSlot(prefs.bottomNav,index,select.value);savePrefs();renderBottomNav();};
+ });
+ byId('pref-nav-reset').onclick=()=>{prefs.bottomNav=[...NAV_DEFAULT];savePrefs();renderBottomNav();};
+ renderBottomNav();
+}
 const currentProfile=()=>familyProfile||profileDefaults;
 const warningThreshold=()=>Number(currentProfile().warning_percent)||80;
 const displayPerson=person=>person==='Alen'?currentProfile().alen_name:person==='Feba'?currentProfile().feba_name:person;
@@ -762,7 +810,7 @@ function renderNewAnalytics(m,rows,pm){
 
 byId('calendar-bills').onclick=()=>{tab('bills');window.scrollTo({top:0,behavior:'auto'});};
 
-initDebt();clearV4();
+initBottomNav();initDebt();clearV4();
 
 start();
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
