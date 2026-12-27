@@ -45,7 +45,7 @@ m.choose(4,'debt');m.check(['home','activity','savings','debt']);
 assert.equal(m.buttons.find(b=>b.dataset.tab==='debt').label.textContent,'Debt');
 m.choose(1,'debt');m.check(['debt','activity','savings','home']);
 m.choose(2,'calendar');m.check(['debt','calendar','savings','home']);
-assert.deepEqual(m.saved(),{currency:'code',date:'iso',privacy:true,lock:'5',bottomNav:['debt','calendar','savings','home']});
+assert.deepEqual(m.saved(),{currency:'code',date:'iso',privacy:true,lock:'5',bottomNav:['debt','calendar','savings','home'],headerPerson:'family'});
 mount(m.saved()).check(['debt','calendar','savings','home']);
 m.reset();m.check(defaultSlots);
 assert.deepEqual(m.saved().bottomNav,defaultSlots);
