@@ -1,4 +1,5 @@
 import {makeDemo} from './demo-data.mjs';
+import {previewSignedOut,setPreviewSignedOut} from './preview-session.mjs';
 import {OWNERS,TYPES,money,person,dateLabel,monthLabel,accountRows,dashboard,dueItems,scopedActivity,spendingCategories} from './ui-model.mjs';
 import {ACCOUNT_TYPES,isCredit,openingBalanceCents,parseCAD,transactionDraft,statementPreview} from './ledger.mjs';
 
@@ -10,7 +11,8 @@ const icons={
  accounts:['M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z','M2 10h20M15 15h3'],
  bills:['M4 5h16a1 1 0 0 1 1 1v14H3V6a1 1 0 0 1 1-1z','M7 3v4m10-4v4M3 10h18M7 14h4m2 0h4m-10 3h4'],
  reports:['M3 3v18h18M8 17v-6m5 6V7m5 10V4'],
- settings:['M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.1 2.1m9.8 9.8L19 19M5 19l2.1-2.1m9.8-9.8L19 5','M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12zM12 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4z'],
+ settings:['M12 2.5l2.1 1 .8 2.1 2.2.7 2-.9 1.5 1.6-.9 2 .7 2.2 2.1.8.1 2.2-2.1.9-.7 2.2.9 2-1.5 1.6-2-.9-2.2.7-.8 2.1h-2.2l-.8-2.1-2.2-.7-2 .9-1.5-1.6.9-2-.7-2.2-2.1-.9.1-2.2 2.1-.8.7-2.2-.9-2 1.5-1.6 2 .9 2.2-.7.8-2.1z','M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z'],
+ logout:['M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5','M10 12h11m-4-4 4 4-4 4'],
  plus:['M12 5v14M5 12h14'],
  close:['m6 6 12 12M18 6 6 18'],
  cash:['M3 6h18v12H3zM6 9h1m10 6h1','M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z'],
@@ -41,7 +43,27 @@ function empty(text){return el('p','empty',text);}
 function metric(label,amount,cls=''){return append(el('div','metric'),el('span','metric-label',label),el('strong','metric-value money '+cls,money(amount)));}
 function message(text){const box=$('toast');box.textContent=text;box.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.hidden=true,2500);}
 const TABS=[['home','Home'],['activity','Activity'],['accounts','Accounts'],['bills','Bills'],['reports','Reports']];
+const sessionStore=()=>{try{return window.sessionStorage;}catch{return null;}};
+let signedOut=previewSignedOut(sessionStore());
 let model=makeDemo(),page='home',owner='Combined',activityType='all',toastTimer;
+function showSignedOut(focus=true){
+  $('app-frame').hidden=true;$('signed-out').hidden=false;
+  screen.replaceChildren();$('tabs').replaceChildren();
+  if(focus)$('signed-out-title').focus({preventScroll:true});
+}
+function signOut(){
+  closeSheet();content.replaceChildren();clearTimeout(toastTimer);$('toast').hidden=true;
+  signedOut=true;setPreviewSignedOut(sessionStore(),true);
+  model=makeDemo();page='home';owner='Combined';activityType='all';
+  showSignedOut();window.scrollTo({top:0,behavior:'auto'});
+}
+function openPreview(){
+  signedOut=false;setPreviewSignedOut(sessionStore(),false);
+  model=makeDemo();page='home';owner='Combined';activityType='all';
+  $('signed-out').hidden=true;$('app-frame').hidden=false;
+  render();$('main').focus({preventScroll:true});
+}
+
 let theme='dark';try{const t=localStorage.getItem('bf6-preview-theme');if(['light','dark'].includes(t))theme=t;}catch{}
 function setTheme(t){theme=t;document.documentElement.dataset.theme=t;document.querySelector('meta[name=theme-color]').content=t==='dark'?'#10100f':'#f5f2eb';try{localStorage.setItem('bf6-preview-theme',t);}catch{}}
 setTheme(theme);
@@ -60,14 +82,15 @@ function accountName(id){const a=account(id);return a?person(a.owner)+' · '+a.n
 function accountIcon(a){return isCredit(a.account_type)?'credit':a.account_type==='savings'?'savings':'accounts';}
 function upcomingRow(item,action=false){
  const d=item.due_date<model.today?'Overdue':item.due_date===model.today?'Today':dateLabel(item.due_date);
- const row=listRow(item.kind==='income'?'income':item.kind==='credit'?'credit':'bills',item.name,accountName(item.account_id),money(item.amount_cents),d,item.kind==='income'?'positive':'');
+ const row=listRow(item.kind==='income'?'income':item.kind==='credit'?'credit':'bills',item.name,action?accountName(item.account_id):('Due '+dateLabel(item.due_date)+' · '+person(item.owner)),money(item.amount_cents),action?d:(d==='Overdue'||d==='Today'?d:null),item.kind==='income'?'positive':'');
+ if(d==='Overdue'){const label=row.querySelector('.row-end small');if(label)label.classList.add('negative');}
  if(action){const actionLabel=item.kind==='income'?'Receive':item.kind==='credit'?'Pay':'Mark paid';const b=btn(actionLabel,()=>recordDue(item),'secondary');row.querySelector('.row-end').append(b);}
  return row;
 }
 function renderHome(){
  const m=dashboard(model,owner);
  const head=heading(owner==='Combined'?'Hi, Alen & Feba':'Hi, '+owner,monthLabel(model.today));screen.append(head,scope());
- const panel=append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Cash & savings'),el('strong','money balance-value',money(m.cash_cents)),el('span','period','Chequing, savings and cash')));
+ const panel=append(el('section','balance-panel home-balance'),append(el('div','balance-main'),el('span','balance-label','Cash & savings'),el('strong','money balance-value',money(m.cash_cents)),el('span','period','Chequing, savings and cash')));
  panel.append(append(el('div','metric-row'),metric('Income this month',m.income_cents,'positive'),metric('Spent this month',m.expense_cents)));
  screen.append(panel,btn('Add transaction',()=>openTransaction(),'primary large','plus'));
  const due=dueItems(model,owner).filter(x=>x.kind!=='income').slice(0,3),rows=el('div','list');
@@ -90,7 +113,7 @@ function renderActivity(){
 function renderAccounts(){
  screen.append(heading('Accounts'),scope());
  const m=dashboard(model,owner);
- screen.append(append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Net account balance'),el('strong','balance-value money',money(m.net_cents)),el('span','period','All account balances minus debts'))),btn('Add account',openAccount,'primary large','plus'));
+ screen.append(append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Net account balance'),el('strong','balance-value money',money(m.net_cents)),el('span','period','Assets minus debt'))),btn('Add account',openAccount,'primary large','plus'));
  const all=accountRows(model,owner);
  for(const o of ['Alen','Feba','Shared']){
   const rows=all.filter(a=>a.owner===o);if(!rows.length)continue;
@@ -132,9 +155,9 @@ function renderSettings(){
  const themeSelect=el('select');themeSelect.setAttribute('aria-label','Appearance');
  for(const [v,l] of [['dark','Dark'],['light','Light']]){const o=el('option','',l);o.value=v;themeSelect.append(o);}
  themeSelect.value=theme;themeSelect.addEventListener('change',()=>setTheme(themeSelect.value));
- screen.append(heading('Settings'),append(el('div','list'),append(el('div','setting-row'),el('strong','','Appearance'),themeSelect),append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Preview data'),el('p','','Restore the original sample accounts.')),btn('Reset',()=>{model=makeDemo();render();message('Sample data reset.');}))),btn('Back to Home',()=>navigate('home'),'secondary'));
+ screen.append(heading('Settings'),append(el('div','list'),append(el('div','setting-row'),el('strong','','Appearance'),themeSelect),append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Preview data'),el('p','','Restore the original sample accounts.')),btn('Reset',()=>{model=makeDemo();render();message('Sample data reset.');}))),btn('Sign out',signOut,'secondary signout-full','logout'));
 }
-function render(){screen.replaceChildren();nav();({home:renderHome,activity:renderActivity,accounts:renderAccounts,bills:renderBills,reports:renderReports,settings:renderSettings}[page]||renderHome)();}
+function render(){if(signedOut)return;screen.dataset.page=page;screen.replaceChildren();nav();({home:renderHome,activity:renderActivity,accounts:renderAccounts,bills:renderBills,reports:renderReports,settings:renderSettings}[page]||renderHome)();}
 function showSheet(title){$('sheet-title').textContent=title;content.replaceChildren();if(!sheet.open)sheet.showModal();}
 function closeSheet(){if(sheet.open)sheet.close();}
 function select(name,options,value){const e=el('select');e.name=name;for(const [v,l] of options){const o=el('option','',l);o.value=v;e.append(o);}if(value&&options.some(([v])=>v===value))e.value=value;return e;}
@@ -222,6 +245,8 @@ function showAccount(a){
  content.append(panel,btn('Close',closeSheet));
 }
 $('settings').append(icon('settings'));$('settings').addEventListener('click',()=>navigate('settings'));
+$('sign-out').prepend(icon('logout'));$('sign-out').addEventListener('click',signOut);
+$('open-preview').addEventListener('click',openPreview);
 $('close-sheet').append(icon('close'));$('close-sheet').addEventListener('click',closeSheet);
 sheet.addEventListener('click',e=>{if(e.target===sheet){const r=sheet.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeSheet();}});
-render();
+if(signedOut)showSignedOut(false);else render();

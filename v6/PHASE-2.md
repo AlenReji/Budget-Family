@@ -16,3 +16,7 @@ This is the source of the private Phase 2 preview, separate from the live v5.7.0
 - Syntax and HTML asset checks pass. No real financial data, authentication credentials, third-party API, receipt or tracking integrations are present in the preview.
 - The owner-private sample preview was published separately for design feedback. The actual authenticated client, complete production transaction editing, statement/schedule management, savings goals, report exports, and iPhone browser acceptance testing remain for later phases.
 - Do not merge the demo into the live root or delete legacy data. Production integration must replace the demo model before release.
+
+## Phase 2 refinement
+
+Added a visible Sign out action in the header and Settings, with a preview-only signed-out screen. It clears the in-memory sample ledger and stores only a tab-session flag; reopening starts with fresh sample records. Actual Supabase authentication and sign-out are still pending production integration. Refined the mobile spacing, balance hierarchy and navigation, reduced repetitive payment metadata, and made entry sheets open from the bottom on phones. Session-state and UI-event smoke tests bring the total to thirteen passing tests.

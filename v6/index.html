@@ -11,15 +11,18 @@
   <script type="module" src="./ui.mjs"></script>
 </head>
 <body>
-  <div class="app-frame">
+  <div class="app-frame" id="app-frame">
     <header class="app-header">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">BF</span>
         <span>Budget Family</span>
       </div>
-      <button class="icon-button" id="settings" type="button" aria-label="Settings"></button>
+      <div class="header-actions">
+        <button class="icon-button" id="settings" type="button" aria-label="Settings"></button>
+        <button class="signout-button" id="sign-out" type="button">Sign out</button>
+      </div>
     </header>
-    <div class="preview-strip"><span>Design preview</span><span>Sample data only</span></div>
+    <div class="preview-strip">Design preview · Sample data only</div>
     <main id="main" tabindex="-1">
       <section aria-live="polite" id="screen">
         <h1>Budget Family</h1>
@@ -28,6 +31,15 @@
     </main>
     <nav class="bottom-nav" id="tabs" aria-label="Main navigation"></nav>
   </div>
+  <section id="signed-out" class="signed-out" aria-labelledby="signed-out-title" hidden>
+    <div class="signin-panel">
+      <div class="brand signin-brand"><span class="brand-mark" aria-hidden="true">BF</span><span>Budget Family</span></div>
+      <h1 id="signed-out-title" tabindex="-1">You're signed out</h1>
+      <p class="muted">Your sample entries have been cleared. Open the design preview to start again.</p>
+      <button class="primary large" type="button" id="open-preview">Open preview</button>
+      <p class="muted small">Sample data only · No password required</p>
+    </div>
+  </section>
   <dialog id="sheet" aria-labelledby="sheet-title">
     <div class="sheet-top"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" class="icon-button" aria-label="Close"></button></div>
     <div id="sheet-content"></div>
