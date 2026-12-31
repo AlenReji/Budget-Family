@@ -26,7 +26,7 @@ function debtKpi(label,value){const n=el('div',null,'debt-kpi');n.append(el('spa
 function debtKpis(...items){const n=el('div',null,'debt-kpis');n.append(...items);return n;}
 function debtAppendHistory(parent,rows,key){
  const events=rows.flatMap(a=>debtEvents(a).filter(e=>e.date.startsWith(key+'-')).map(e=>({a,e}))).sort((x,y)=>y.e.date.localeCompare(x.e.date));
- for(const {a,e} of events)item(parent,e.description,a.name+' · '+formatDate(e.date)+' · '+(e.kind==='payment'?'Payment −':e.kind==='interest'?'Interest / fee +':'Credit purchase +')+formatMoney(e.cents),button('Edit',()=>debtEventEditor(a,e.kind,e),'secondary write debt-write'),button('Delete',()=>debtRemoveEvent(a,e),'secondary write debt-write'));
+ for(const {a,e} of events)item(parent,e.description,a.name+' · '+formatDate(e.date)+' · '+(e.kind==='payment'?'Payment −':e.kind==='interest'?'Interest / fee +':'Credit purchase +')+formatMoney(e.cents)+(e.kind==='payment'&&e.paid_from?' · From '+e.paid_from:''),button('Edit',()=>debtEventEditor(a,e.kind,e),'secondary write debt-write'),button('Delete',()=>debtRemoveEvent(a,e),'secondary write debt-write'));
  if(!events.length)empty(parent,'No debt records for this month.');
 }
 const debtEvents=a=>Array.isArray(a.events)?a.events:[];
@@ -43,7 +43,7 @@ function debtCostEntries(){
  })));
 }
 function financialEntries(){return [...entries,...debtCostEntries()];}
-function debtPaymentEntries(){return debts.flatMap(a=>debtEvents(a).filter(e=>e.kind==='payment').map(e=>({id:e.id,type:'debt-payment',person:a.person,date:e.date,cents:Number(e.cents),category:'Debt payment',description:e.description+' · '+a.name,debtAccount:a.id,debtEvent:e.id})));}
+function debtPaymentEntries(){return debts.flatMap(a=>debtEvents(a).filter(e=>e.kind==='payment').map(e=>({id:e.id,type:'debt-payment',person:a.person,date:e.date,cents:Number(e.cents),category:'Debt payment',description:e.description+' · '+a.name+(e.paid_from?' · From '+e.paid_from:''),debtAccount:a.id,debtEvent:e.id})));}
 function debtDue(a,key){
  const s=debtStatements(a)[key];if(!s)return null;
  const paid=sum(debtEvents(a).filter(e=>e.kind==='payment'&&e.statement===key&&e.date<=dateToday()));
@@ -100,14 +100,24 @@ function debtControls(disabled){
 function debtAccountEditor(a){
  if(!debtWrite())return;
  const hasHistory=!!a&&(debtEvents(a).length>0||Object.keys(debtStatements(a)).length>0);
- const fields=[f('name','Account nickname','text',a?.name||''),f('kind','Account type','select',a?.kind||'Credit card',{options:['Credit card','Line of credit']}),f('person','Person','select',a?.person||(debtOwner==='Combined'?'Shared':debtOwner),{options:['Shared','Alen','Feba']}),f('apr','Annual interest rate (%)','number',a?.apr??'',{min:0,max:100,step:.01})];
- if(!hasHistory)fields.push(moneyField('opening','Outstanding balance at start (CAD)',a?.open_cents,true),f('start','Balance as of date','date',a?.open_date||selectedDate()));
- editor(a?'Edit debt account':'Add debt account',fields,d=>{
+ const fields=[f('name','Debt name','text',a?.name||''),f('person','Owner','select',a?.person||(debtOwner==='Combined'?'Shared':debtOwner),{options:['Shared','Alen','Feba'],joint:true}),f('kind','Debt type','select',a?.kind||'Credit card',{options:['Credit card','Line of credit']})];
+ if(!hasHistory)fields.push(moneyField('opening','Outstanding balance (CAD)',a?.open_cents,true));
+ if(!a)fields.push(f('minimum','Next statement minimum (CAD)','number','',{min:0,max:999999999.99,step:.01,required:false,help:'Enter the amount on your statement, or leave both statement fields blank.'}),f('due','Payment due date','date','',{required:false}));
+ if(!hasHistory)fields.push(f('start','Balance as of date','date',a?.open_date||selectedDate(),{advanced:true,help:'Use the date of the balance before recording new activity.'}));
+ fields.push(f('apr','Annual interest rate (%)','number',a?.apr??'',{min:0,max:100,step:.01,required:false,advanced:true,help:'Optional for tracking; blank uses 0% for payoff estimates. Enter the real APR before using the plan.'}));
+ editor(a?'Edit debt':'Add debt',fields,d=>{
   if(!debtWrite())return;
   const rate=Number(d.apr),row={name:clean(d.name),kind:d.kind,person:d.person,apr:rate};
-  if(!row.name||!Number.isFinite(rate)||rate<0||rate>100){msg('extra-error','Enter a nickname and valid annual interest rate.');return;}
-  if(!hasHistory){row.open_cents=cents(d.opening);row.open_date=d.start;if(!Number.isSafeInteger(row.open_cents)||row.open_cents<0||!d.start){msg('extra-error','Enter a valid starting balance and date.');return;}}
-  if(!a){row.events=[];row.statements={};}
+  if(!row.name||row.name.length>120||!Number.isFinite(rate)||rate<0||rate>100){msg('extra-error','Enter a debt name and valid annual interest rate.');return;}
+  if(!hasHistory){row.open_cents=cents(d.opening);row.open_date=d.start;if(d.opening===''||!Number.isSafeInteger(row.open_cents)||row.open_cents<0||row.open_cents>99999999999||!validDebtDate(d.start)){msg('extra-error','Enter a valid balance and balance date.');return;}}
+  if(!a){
+   row.events=[];row.statements={};
+   if(d.minimum!==''||d.due){
+    const change=debtStatementChange(row,monthKey(selectedMonth),{minimum:d.minimum,due:d.due,extra:'0',extra_date:''});
+    if(change.error){msg('extra-error','Enter both the next statement minimum and its due date, or leave both blank.');return;}
+    Object.assign(row,change.row);
+   }
+  }
   return saveRow(DEBT_TABLE,row,a);
  });
 }
@@ -144,11 +154,11 @@ function debtStatementChange(a,key,d){
 function debtStatementEditor(a,key=monthKey(selectedMonth)){
  if(!debtWrite())return;
  const s=debtStatements(a)[key],first=a.open_date.slice(0,7)+'-01';
- editor('Statement · '+a.name,[
-  f('minimum','Statement minimum due (CAD)','number',s?Number(s.minimum_cents)/100:'',{min:0,max:999999999.99,step:.01}),
-  f('due','Minimum payment due date (sets repayment month)','date',s?.due||'',{min:first}),
-  moneyField('extra','Optional extra plan (CAD)',s?.extra_cents,true),
-  f('extra_date','Optional extra date (same due month)','date',s?.extra_cents?s.extra_date:'',{min:first,required:false}),
+ editor('Minimum payment · '+a.name,[
+  f('minimum','Minimum payment (CAD)','number',s?Number(s.minimum_cents)/100:'',{min:0,max:999999999.99,step:.01}),
+  f('due','Due date','date',s?.due||'',{min:first}),
+  {...moneyField('extra','Optional extra plan (CAD)',s?.extra_cents,true),advanced:true},
+  f('extra_date','Optional extra date (same due month)','date',s?.extra_cents?s.extra_date:'',{min:first,required:false,advanced:true}),
  ],async d=>{
   if(!debtWrite())return;
   const change=debtStatementChange(a,key,d);
@@ -167,19 +177,36 @@ function debtSkip(a,key){
  const statements={...debtStatements(a),[key]:{...s,skip_extra:!s.skip_extra}};
  return mutation(()=>api.from(DEBT_TABLE).update({statements}).eq('id',a.id).eq('revision',a.revision).select('id'),{errorId:'debt-error'});
 }
+// Keep the statement month explicit in the payment form. The date-based fallback
+// only applies if the user chooses Automatic, and never creates a new statement.
+function debtPaymentStatement(a,date,choice){
+ const statements=debtStatements(a);
+ if(choice==='Unassigned')return null;
+ if(choice&&choice!=='Automatic')return statements[choice]?choice:null;
+ const month=date.slice(0,7);
+ return statements[month]?month:null;
+}
 function debtEventEditor(a,kind,event=null,prefill=0,key=monthKey(selectedMonth)){
  if(!debtWrite())return;
  const isPay=kind==='payment',isInterest=kind==='interest';
- const fields=[moneyField('amount',isPay?'Actual payment (CAD)':'Amount (CAD)',event?.cents||prefill),f('date','Actual date','date',event?.date||selectedDate(),{min:a.open_date}),f('description','Description','text',event?.description||(isPay?'Debt payment':isInterest?'Interest / fee':''))];
+ const fields=[moneyField('amount',isPay?'Payment amount (CAD)':'Amount (CAD)',event?.cents||prefill),f('date',isPay?'Payment date':'Date','date',event?.date||(isPay?dateToday():selectedDate()),{min:a.open_date})];
  if(isPay){
-  const months=['Unassigned',...Object.keys(debtStatements(a)).sort()];
-  fields.push(f('statement','Apply to statement','select',event?(event.statement||'Unassigned'):(months.includes(key)?key:'Unassigned'),{options:months}));
- } else if(!isInterest)fields.push(f('category','Spending category','select',event?.category||'General',{options:categories}));
+  const months=['Automatic','Unassigned',...Object.keys(debtStatements(a)).sort()];
+  const statement=event?(event.statement||'Unassigned'):(months.includes(key)?key:'Automatic');
+  fields[0].help=statement==='Automatic'?'Applied to a statement in the payment date’s month, if one exists.':statement==='Unassigned'?'Reduces the balance only; no statement is selected.':'Default: '+statement+' statement (change in Advanced options).';
+  fields.push(f('paid_from','Paid from (optional)','text',event?.paid_from||'',{required:false,placeholder:'e.g. Chequing',help:'Account nickname only. Payment reduces household cash; do not enter account numbers.'}));
+  fields.push(f('statement','Apply to statement','select',statement,{options:months,advanced:true}),f('description','Payment note','text',event?.description||'Debt payment',{required:false,advanced:true}));
+ } else {
+  fields.push(f('description','Description','text',event?.description||(isInterest?'Interest / fee':'')));
+  if(!isInterest)fields.push(f('category','Spending category','select',event?.category||'General',{options:categories}));
+ }
  editor((event?'Edit ': 'Record ')+(isPay?'payment':isInterest?'interest / fee':'credit purchase')+' · '+a.name,fields,d=>{
   if(!debtWrite())return;
-  const amount=cents(d.amount),description=clean(d.description);
-  if(!Number.isSafeInteger(amount)||amount<=0||!description||d.date<a.open_date){msg('extra-error','Check amount, description and date.');return;}
-  const next={id:event?.id||crypto.randomUUID(),kind,cents:amount,date:d.date,description,category:isPay?'':isInterest?'Debt interest':d.category,statement:isPay&&d.statement!=='Unassigned'?d.statement:null};
+  const amount=cents(d.amount),description=clean(d.description|| (isPay?'Debt payment':''));
+  if(!Number.isSafeInteger(amount)||amount<=0||amount>99999999999||!description||description.length>120||!validDebtDate(d.date)||d.date<a.open_date){msg('extra-error','Check amount, description and date.');return;}
+  const statement=isPay?debtPaymentStatement(a,d.date,d.statement):null;
+  const next={...event,id:event?.id||crypto.randomUUID(),kind,cents:amount,date:d.date,description,category:isPay?'':isInterest?'Debt interest':d.category,statement};
+  if(isPay){const source=clean(d.paid_from||'');if(source.length>120){msg('extra-error','Use an account nickname up to 120 characters.');return;}if(source)next.paid_from=source;else delete next.paid_from;}
   const events=[...debtEvents(a).filter(e=>e.id!==event?.id),next];
   if(isPay&&debtBalance({...a,events},d.date)<0&&!confirm('This payment creates a credit balance on this account as of the payment date. Record it anyway if that matches your actual payment?'))return;
   return saveRow(DEBT_TABLE,{events},a);
@@ -249,75 +276,84 @@ function renderDebtPlan(){
  const skipped=new Set(active.filter(a=>debtStatements(a)[key]?.skip_extra).map(a=>a.id));
  const allocation=debtAllocate(candidates,extra,p.strategy,skipped),total=sum(allocation);
  const result=el('div',null,'limit-summary');const status=el('p',headroom<0?'Planned cash / reserve shortfall: '+formatMoney(-headroom):'Within your planned reserve','limit-alert');status.dataset.state=headroom<0?'over':'ok';
- result.append(el('p','Suggested additional payment','note'),el('strong',formatMoney(total)),status,el('p','Unpaid minimums + suggested extra: '+formatMoney(required+total),'note'),el('p','Expected month-end cash after planned amounts: '+formatMoney(cash+expected-pendingBills-futureOutflows-plannedLimits-babyPlanned-required-p.other-total),'note'));
+ result.append(el('p','Suggested additional payment','note'),el('strong',formatMoney(total)),status,el('p','Total suggested payment this month: '+formatMoney(required+total),'note'),el('p','Expected month-end cash after planned amounts: '+formatMoney(cash+expected-pendingBills-futureOutflows-plannedLimits-babyPlanned-required-p.other-total),'note'));
  for(const a of allocation){const line=el('div',null,'item');line.append(el('strong',a.name+' · '+formatMoney(a.cents)),button('Record actual extra payment',()=>debtEventEditor(debts.find(d=>d.id===a.id),'payment',null,a.cents),'secondary write debt-write'));result.append(line);}
  out.append(result,priority,breakdown);debtControls(!editAllowed());
  if(headroom<0)empty(out,'No optional extra recommended. Review bills, minimums and your reserve before recording a payment.');
  const forecast=debtProjection(active.map(a=>({id:a.id,name:a.name,apr:Number(a.apr),balance:Math.max(0,debtBalance(a,now)),minimum:Number(debtStatements(a)[key].minimum_cents)})),total,p.strategy);
- if(forecast&&forecast.months){const payoff=new Date(selectedMonth);payoff.setMonth(payoff.getMonth()+forecast.months);const panel=el('div',null,'limit-summary');panel.append(el('p','Illustrative debt-free month','note'),el('strong',monthLabel.format(payoff)),el('p','Estimated future interest: '+formatMoney(forecast.interest),'note'),el('p','Assumes the entered minimums and suggested extra are paid every month, APR stays unchanged, interest is estimated monthly and there are no new charges or fees. Actual statements differ.','note'));const trend=el('div');for(const x of forecast.milestones.filter((x,i,ar)=>i===0||i===ar.length-1||i%Math.max(1,Math.ceil(ar.length/6))===0)){const line=el('div',null,'barline');line.append(el('span',x.month?'Month '+x.month:'Now'),el('strong',formatMoney(x.balance)));progress(line,x.balance,forecast.milestones[0].balance);trend.append(line);}panel.append(trend);out.append(debtDisclosure('Payoff projection','forecast',panel));}
+ if(forecast&&forecast.months){const payoff=new Date(selectedMonth);payoff.setMonth(payoff.getMonth()+forecast.months);const panel=el('div',null,'limit-summary');panel.append(el('p','Illustrative debt-free month','note'),el('strong',monthLabel.format(payoff)),el('p','Estimated future interest: '+formatMoney(forecast.interest),'note'),el('p','Assumes the entered minimums and suggested extra are paid every month, entered APR stays unchanged (blank APR uses 0%), interest is estimated monthly and there are no new charges or fees. Actual statements differ.','note'));const trend=el('div');for(const x of forecast.milestones.filter((x,i,ar)=>i===0||i===ar.length-1||i%Math.max(1,Math.ceil(ar.length/6))===0)){const line=el('div',null,'barline');line.append(el('span',x.month?'Month '+x.month:'Now'),el('strong',formatMoney(x.balance)));progress(line,x.balance,forecast.milestones[0].balance);trend.append(line);}panel.append(trend);out.append(debtDisclosure('Payoff projection','forecast',panel));}
  else if(active.length)empty(out,'No reliable payoff estimate within 50 years at this payment level.');
 }
+// The current month's balance is actual through today; other months retain the
+// existing month-end ledger view. Never count future-dated payments as paid today.
+function debtDisplayCutoff(key){const end=dateOn(key,31),now=dateToday();return key===now.slice(0,7)?now:end;}
+function debtDisplayDue(a,key){
+ const current=debtDue(a,key);
+ const unpaid=Object.keys(debtStatements(a)).sort().filter(k=>k<=key).map(k=>debtDue(a,k)).find(d=>d.remaining>0);
+ return unpaid||current||Object.keys(debtStatements(a)).sort().filter(k=>k>key).map(k=>debtDue(a,k)).find(d=>d.remaining>0)||null;
+}
+function debtPaymentTotal(a,key){return sum(debtEvents(a).filter(e=>e.kind==='payment'&&e.date.startsWith(key+'-')&&e.date<=dateToday()));}
+function debtStatusLabel(d){return !d?'Minimum not set':d.remaining===0?'Minimum met':d.due<dateToday()?'Overdue':'Upcoming';}
+function debtStatusNode(d){const n=el('span',debtStatusLabel(d),'debt-status');n.dataset.state=d?debtStatus(d):'Unknown';return n;}
 function renderDebt(){
  const summary=byId('debt-summary'),accounts=byId('debt-accounts'),history=byId('debt-history'),detail=byId('debt-account-detail');
  for(const node of [summary,accounts,history,detail])node.replaceChildren();
  if(!debtReady){debtView='overview';debtSelected=null;debtViewVisibility();empty(summary,'Debt data unavailable. Sync after the database upgrade.');byId('debt-open-planner').disabled=true;byId('debt-plan-result').replaceChildren();return;}
  byId('debt-open-planner').disabled=false;
- const key=monthKey(selectedMonth),end=dateOn(key,31),present=debts.filter(a=>a.open_date<=end);
+ const key=monthKey(selectedMonth),end=dateOn(key,31),cutoff=debtDisplayCutoff(key),present=debts.filter(a=>a.open_date<=end);
  const selected=present.find(a=>a.id===debtSelected);
  if(debtView==='account'&&!selected){debtView='overview';debtSelected=null;}
  debtViewVisibility();
  for(const b of document.querySelectorAll('[data-debt-owner]')){
   b.setAttribute('aria-pressed',String(b.dataset.debtOwner===debtOwner));
-  b.textContent=b.dataset.debtOwner==='Combined'?'Combined':displayPerson(b.dataset.debtOwner);
+  b.textContent=b.dataset.debtOwner==='Combined'?'Family':displayPerson(b.dataset.debtOwner);
  }
- const scoped=debtScoped(present),balanceFor=rows=>rows.reduce((n,a)=>n+Math.max(0,debtBalance(a,end)),0);
- const opening=sum(scoped,'open_cents'),outstanding=balanceFor(scoped),reduction=opening-outstanding;
- const paid=scoped.reduce((n,a)=>n+sum(debtEvents(a).filter(e=>e.kind==='payment'&&e.date.startsWith(key+'-'))),0);
- const interest=scoped.reduce((n,a)=>n+sum(debtEvents(a).filter(e=>e.kind==='interest'&&e.date.startsWith(key+'-'))),0);
+ const scoped=debtScoped(present),outstanding=scoped.reduce((n,a)=>n+Math.max(0,debtBalance(a,cutoff)),0);
+ const paid=scoped.reduce((n,a)=>n+debtPaymentTotal(a,key),0);
  const knownMinimum=sum(debtMinimumsThrough(key).filter(d=>scoped.some(a=>a.id===d.account.id)),'remaining');
- const missing=scoped.some(a=>debtBalance(a,end)>0&&!debtStatements(a)[key]);
+ const missing=scoped.filter(a=>debtBalance(a,cutoff)>0&&!debtStatements(a)[key]);
  const card=el('div',null,'debt-hero');
- card.append(el('p',(debtOwner==='Combined'?'Family':displayPerson(debtOwner)+' · personal')+' outstanding debt · month end','note'),el('strong',formatMoney(outstanding)),debtKpis(debtKpi('Known minimums due',formatMoney(knownMinimum)),debtKpi('Accounts',String(scoped.length))));
- if(debtOwner==='Combined'&&outstanding>0){
-  const share=el('div',null,'debt-shares'),labels=el('div',null,'debt-share-labels');
-  for(const owner of ['Alen','Feba','Shared']){
-   const value=balanceFor(present.filter(a=>a.person===owner)),bar=el('span');
-   bar.style.flex=String(value);if(value===0)bar.hidden=true;share.append(bar);
-   if(value>0)labels.append(el('span',displayPerson(owner)+' '+formatMoney(value)));
-  }
-  card.append(share,labels);
- }
- if(missing)card.append(el('p','Some minimums are not entered.','note'));
- const stats=el('div');stats.append(debtLine('Net reduction from opening',formatMoney(reduction)),debtLine('Payments recorded',formatMoney(paid)),debtLine('Interest / fees recorded',formatMoney(interest)));
- if(opening>0)progress(stats,Math.max(0,reduction),opening);
- card.append(debtDisclosure('Monthly progress','summary',stats));summary.append(card);
- if(!scoped.length)empty(accounts,debtOwner==='Combined'?'Add a credit card or line of credit.':'No accounts for '+displayPerson(debtOwner)+' in this month.');
+ card.append(el('p',(debtOwner==='Combined'?'Family':displayPerson(debtOwner))+' outstanding debt','note'),el('strong',formatMoney(outstanding)),el('p','Recorded balance through '+formatDate(cutoff),'note'),debtKpis(debtKpi('Minimums still due',formatMoney(knownMinimum)),debtKpi('Paid this month',formatMoney(paid))));
+ card.append(el('p','Includes known minimums due this month or earlier.'+(missing.length?' No minimum recorded this month for '+missing.length+' debt(s).':''),'note'));
+ summary.append(card);
+ if(!scoped.length)empty(accounts,debtOwner==='Combined'?'Add a credit card or line of credit.':'No debts for '+displayPerson(debtOwner)+' in this month.');
  for(const a of scoped){
-  const bal=debtBalance(a,end),d=debtDue(a,key),row=button('',()=>debtNavigate('account',a.id),'debt-account-row');
-  const icon=el('span',a.kind==='Line of credit'?'▤':'▱','debt-row-icon');icon.setAttribute('aria-hidden','true');
-  const body=el('span',null,'debt-row-body');body.append(el('strong',a.name),el('small',displayPerson(a.person)+' · '+Number(a.apr).toFixed(2)+'% APR'));
-  const right=el('span',null,'debt-row-right');right.append(el('strong',formatMoney(bal)),el('small',d?(d.remaining?formatMoney(d.remaining)+' · '+formatDate(d.due):'Minimum satisfied'):'Set minimum'));
-  row.append(icon,body,right,el('span','›','debt-chevron'));accounts.append(row);
+  const bal=debtBalance(a,cutoff),d=debtDisplayDue(a,key),row=el('article',null,'debt-simple-card');
+  const head=el('div',null,'debt-simple-head'),icon=el('span',a.kind==='Line of credit'?'▤':'▱','debt-row-icon');icon.setAttribute('aria-hidden','true');
+  const body=el('div',null,'debt-row-body');body.append(el('strong',a.name),el('small',(a.person==='Shared'?'Joint':displayPerson(a.person))+' · '+a.kind));
+  const right=el('div',null,'debt-row-right');right.append(el('strong',formatMoney(bal)),el('small',bal<0?'Credit balance':'Outstanding'));
+  head.append(icon,body,right);row.append(head);
+  const meta=el('div',null,'debt-simple-meta');meta.append(el('span',d?'Due '+formatDate(d.due):'No statement entered'),debtStatusNode(d));row.append(meta);
+  if(d){
+   const m=el('div',null,'debt-simple-meta');m.append(el('span','Minimum remaining'),el('strong',formatMoney(d.remaining)));row.append(m);
+   if(Number(d.minimum_cents)>0)progress(row,Math.min(d.paid,d.minimum_cents),d.minimum_cents);
+  }
+  if(!debtStatements(a)[key])row.append(button('Set '+key+' minimum',()=>debtStatementEditor(a,key),'secondary write debt-write'));
+  const actions=el('div',null,'debt-simple-actions');
+  actions.append(button('Record payment',()=>debtEventEditor(a,'payment',null,d?.remaining||0,d?.key||key),'primary write debt-write'),button('Details',()=>debtNavigate('account',a.id),'secondary'));
+  row.append(actions);accounts.append(row);
  }
  debtAppendHistory(history,scoped,key);
  if(selected&&debtView==='account'){
-  const a=selected,bal=debtBalance(a,end),d=debtDue(a,key);
-  const title=el('div',null,'debt-detail-title');title.append(el('h2',a.name),el('span',displayPerson(a.person),'muted'));
-  const hero=el('div',null,'debt-hero');hero.append(el('p',a.kind+' · '+Number(a.apr).toFixed(2)+'% APR','note'),el('strong',formatMoney(bal)+(bal<0?' credit balance':'')),debtKpis(debtKpi('Minimum remaining',d?formatMoney(d.remaining):'Not set'),debtKpi('Due date',d?formatDate(d.due):'—')));
-  const payments=el('div',null,'debt-detail-card');payments.append(el('h3','Monthly repayment'),debtLine('Statement minimum',d?formatMoney(d.minimum_cents):'Not entered'),debtLine('Applied to statement',d?formatMoney(d.paid):'—'),debtLine('Optional extra',d?(d.skip_extra?'Skipped':formatMoney(d.extra_cents)+' · '+formatDate(d.extra_date)):'Not planned'));
-  if(d){const state=el('p',d.remaining?(d.due<dateToday()?'Overdue minimum':'Minimum upcoming'):'Paid / no minimum','limit-alert');state.dataset.state=d.remaining?(d.due<dateToday()?'over':'near'):'ok';payments.append(state);if(d.logged!==d.paid)payments.append(el('p','Future-dated payments do not count toward the minimum until their date.','note'));}
-  const actions=el('div',null,'debt-detail-actions');actions.append(button('Record payment',()=>debtEventEditor(a,'payment',null,d?.remaining||0),'primary write debt-write debt-wide'),button('Credit purchase',()=>debtEventEditor(a,'purchase'),'secondary write debt-write'),button('Interest / fee',()=>debtEventEditor(a,'interest'),'secondary write debt-write'));
-  if(!d)actions.append(button('Set statement',()=>debtStatementEditor(a),'secondary write debt-write debt-wide'));
-  else actions.append(button(d.skip_extra?'Resume extra':'Skip optional extra',()=>debtSkip(a,key),'secondary write debt-write debt-wide'));
-  payments.append(actions);
-  const settings=el('div');settings.append(debtLine('Account owner',displayPerson(a.person)),debtLine('APR',Number(a.apr).toFixed(2)+'%'));
+  const a=selected,bal=debtBalance(a,cutoff),d=debtDisplayDue(a,key),statementKey=d?.key||key;
+  const title=el('div',null,'debt-detail-title');title.append(el('h2',a.name),el('span',a.person==='Shared'?'Joint':displayPerson(a.person),'muted'));
+  const hero=el('div',null,'debt-hero');hero.append(el('p',a.kind+' · Outstanding balance','note'),el('strong',formatMoney(bal)+(bal<0?' credit balance':'')),debtKpis(debtKpi('Minimum remaining',d?formatMoney(d.remaining):'Not set'),debtKpi('Due date',d?formatDate(d.due):'—')),debtStatusNode(d));
+  if(d&&d.minimum_cents>0)progress(hero,Math.min(d.paid,d.minimum_cents),d.minimum_cents);
+  const payments=el('div',null,'debt-detail-card');payments.append(el('h3','Payments'),debtLine('Paid this month',formatMoney(debtPaymentTotal(a,key))));
+  const actions=el('div',null,'debt-detail-actions');actions.append(button('Record payment',()=>debtEventEditor(a,'payment',null,d?.remaining||0,statementKey),'primary write debt-write debt-wide'),button(debtStatements(a)[key]?'Edit this month’s minimum':'Set this month’s minimum',()=>debtStatementEditor(a,key),'secondary write debt-write debt-wide'));payments.append(actions);
+  if(d?.logged!==d?.paid)payments.append(el('p','Future-dated payments do not count toward the minimum until their date.','note'));
+  const historyDetail=el('div',null,'debt-detail-card');historyDetail.append(el('h3','Payment & activity history'));debtAppendHistory(historyDetail,[a],key);
+  const settings=el('div');settings.append(debtLine('APR (entered)',Number(a.apr).toFixed(2)+'%'),debtLine('Balance at start',formatMoney(a.open_cents)),debtLine('Balance date',formatDate(a.open_date)));
   const settingsActions=el('div',null,'debt-detail-actions');
-  settingsActions.append(button(d?'Edit statement':'Set statement',()=>debtStatementEditor(a),'secondary write debt-write'),button('Edit account',()=>debtAccountEditor(a),'secondary write debt-write'));
-  if(d)settingsActions.append(button('Remove statement',()=>debtRemoveStatement(a,key),'secondary write debt-write debt-wide'));
-  if(!debtEvents(a).length&&!Object.keys(debtStatements(a)).length)settingsActions.append(button('Delete account',()=>debtDeleteAccount(a),'secondary write debt-write debt-wide'));
-  settings.append(settingsActions);
-  const historyDetail=el('div');debtAppendHistory(historyDetail,[a],key);
-  detail.append(title,hero,payments,debtDisclosure('Statement & account settings','accountSettings',settings),debtDisclosure('Payment & activity history','accountHistory',historyDetail));
+  settingsActions.append(button('Credit purchase',()=>debtEventEditor(a,'purchase'),'secondary write debt-write'),button('Interest / fee',()=>debtEventEditor(a,'interest'),'secondary write debt-write'),button('Edit debt',()=>debtAccountEditor(a),'secondary write debt-write debt-wide'));
+  if(d){
+   if(statementKey!==key)settingsActions.append(button('Edit '+statementKey+' statement',()=>debtStatementEditor(a,statementKey),'secondary write debt-write debt-wide'));
+   settings.append(debtLine('Statement minimum',formatMoney(d.minimum_cents)),debtLine('Applied to statement',formatMoney(d.paid)),debtLine('Optional extra',d.skip_extra?'Skipped':formatMoney(d.extra_cents)));
+   settingsActions.append(button(d.skip_extra?'Resume optional extra':'Skip optional extra',()=>debtSkip(a,statementKey),'secondary write debt-write debt-wide'),button('Remove statement',()=>debtRemoveStatement(a,statementKey),'secondary write debt-write debt-wide'));
+  }
+  if(!debtEvents(a).length&&!Object.keys(debtStatements(a)).length)settingsActions.append(button('Delete debt',()=>debtDeleteAccount(a),'secondary write debt-write debt-wide'));
+  settings.append(settingsActions,el('p','To correct a recorded balance, edit the incorrect entry in its month’s history. Once history exists, the starting balance cannot be edited.','note'));
+  detail.append(title,hero,payments,historyDetail,debtDisclosure('Manage debt & credit activity','accountSettings',settings));
  }
  renderDebtPlan();debtControls(!editAllowed());
 }

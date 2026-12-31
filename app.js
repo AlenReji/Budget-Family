@@ -348,7 +348,17 @@ const moneyField=(name,label,value=0,zero=false)=>f(name,label,'number',value||z
 function editor(title,fields,save){
  if(!editAllowed())return;
  extraSave=save;byId('extra-title').textContent=title;const parent=byId('extra-fields');parent.replaceChildren();msg('extra-error','');
- for(const d of fields){const label=el('label',d.label),input=el(d.type==='select'?'select':'input');input.name=d.name;if(d.type==='select'){options(input,d.options);if(d.name==='person')relabelPeople(input,d.options);}else{input.type=d.type;input.maxLength=120;if(d.type==='date'){input.min='0001-01-01';input.max='9999-12-31';}if(d.type==='month'){input.min='0001-01';input.max='9999-12';}for(const k of ['min','max','step'])if(d[k]!=null)input[k]=d[k];}input.value=d.value??'';input.required=d.required!==false;label.append(input);parent.append(label);}byId('extra-dialog').showModal();
+ let advanced=null;
+ for(const d of fields){
+  const label=el('label',d.label),input=el(d.type==='select'?'select':'input');input.name=d.name;
+  if(d.type==='select'){options(input,d.options);if(d.name==='person')relabelPeople(input,d.options);if(d.joint){const shared=[...input.options].find(o=>o.value==='Shared');if(shared)shared.textContent='Joint';}}
+  else{input.type=d.type;input.maxLength=120;if(d.type==='date'){input.min='0001-01-01';input.max='9999-12-31';}if(d.type==='month'){input.min='0001-01';input.max='9999-12';}for(const k of ['min','max','step','placeholder'])if(d[k]!=null)input[k]=d[k];}
+  input.value=d.value??'';input.required=d.required!==false;label.append(input);
+  if(d.help)label.append(el('small',d.help,'note'));
+  if(d.advanced){if(!advanced){advanced=el('details',null,'debt-form-advanced');advanced.append(el('summary','Advanced options'));parent.append(advanced);}advanced.append(label);}
+  else parent.insertBefore(label,advanced);
+ }
+ byId('extra-dialog').showModal();
 }
 byId('extra-cancel').onclick=()=>byId('extra-dialog').close();
 byId('extra-dialog').addEventListener('close',()=>{extraSave=null;byId('extra-fields').replaceChildren();});
@@ -602,7 +612,7 @@ const NAV_DEFAULT=Object.freeze(['home','activity','savings','baby']);
 const NAV_PAGES=Object.freeze({
  home:['Home','Home'],activity:['Activity','Activity'],savings:['Savings','Savings'],baby:['Baby','Baby'],
  analytics:['Analytics','Analytics'],calendar:['Bill & pay calendar','Calendar'],limits:['Budget limits','Limits'],
- bills:['Recurring bills & income','Bills'],debt:['Debt Centre','Debt'],plan:['Leave planner','Leave']
+ bills:['Recurring bills & income','Bills'],debt:['Debt Manager','Debt'],plan:['Leave planner','Leave']
 });
 const isNavPage=name=>typeof name==='string'&&Object.prototype.hasOwnProperty.call(NAV_PAGES,name);
 function normalizeBottomNav(value){
