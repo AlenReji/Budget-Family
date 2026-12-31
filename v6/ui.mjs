@@ -326,7 +326,7 @@ function renderSettings(){
  const rows=append(el('div','list'),append(el('div','setting-row'),el('strong','','Appearance'),themeSelect));
  if(live){rows.append(append(el('div','setting-row'),el('strong','','Ledger'),btn('Refresh',refresh)),append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Session'),el('p','','Shared family login · Sign out clears this device’s session. '))));}
  else rows.append(append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Preview data'),el('p','','Restore the original sample accounts.')),btn('Reset',()=>{model=makeDemo();render();message('Sample data reset.');})));
- screen.append(heading('Settings'),rows,btn('Sign out',signOut,'secondary signout-full','logout'));
+ screen.append(heading('Settings',live?'Version 6.0':undefined),rows,btn('Sign out',signOut,'secondary signout-full','logout'));
 }
 function render(){if(signedOut)return;screen.dataset.page=page;screen.replaceChildren();nav();if(stale)screen.append(append(el('div','error'),el('p','','Ledger needs refreshing before further changes.'),btn('Refresh',refresh)));({home:renderHome,activity:renderActivity,accounts:renderAccounts,bills:renderBills,reports:renderReports,settings:renderSettings}[page]||renderHome)();}
 function showSheet(title){$('sheet-title').textContent=title;content.replaceChildren();if(!sheet.open)sheet.showModal();}

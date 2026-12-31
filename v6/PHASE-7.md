@@ -1,0 +1,9 @@
+# Phase 7 — production release
+
+Approved scope: switch the original GitHub Pages site to the authenticated v6 client. Start with an empty financial ledger. Preserve the current shared Supabase user, family membership, and legacy family profile; retain database schemas and the repository history. Do not create a new project, change credentials, or purchase a plan.
+
+Production root references the approved v6 UI and Supabase publishable client configuration. The archived development entry paths redirect to the production root. The manifest preserves the prior installed app identity and scope. The updated network-only service worker clears older Budget Family shell caches for its own scope and does not cache ledger data or auth sessions; if an installed web app still shows the old interface, close it and reopen online.
+
+Before cutover, all six v6 ledger/planning tables and the receipt bucket were empty. Legacy financial reset covers transactions, credit/debt, savings/goals, recurring bills and income, budget limits and retired checklist/leave records. Old financial table schemas remain, with narrow restrictive legacy policies to stop stale clients from recreating records. Membership, auth, profile, and unrelated storage are not deleted. Earlier source remains in Git history at main commit `f9c81d8aa33c9fa17e3074b26360f15e33c3a17a`; do not roll back the app without considering the intentionally reset financial records.
+
+Verification: prior 26 automated tests, hosted RLS/ledger tests, browser sample testing and pinned-client readiness checks. Phase 7 checks the production root, deployment status, and final database counts. The user still performs the actual private shared-login session on their iPhone. No shared account password was requested or collected during release. Pre-existing paid-plan leaked-password-protection advisory remains unchanged.

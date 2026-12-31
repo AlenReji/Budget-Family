@@ -1,25 +1,15 @@
 {
-  "id": "./",
-  "name": "Budget Family",
-  "short_name": "Family Budget",
-  "description": "Shared budget with private family accounts",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "background_color": "#101010",
-  "theme_color": "#101010",
-  "icons": [
-    {
-      "src": "./icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "./icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
+ "id":"./",
+ "name":"Budget Family",
+ "short_name":"Family Budget",
+ "description":"Simple account-based family budget",
+ "start_url":"./",
+ "scope":"./",
+ "display":"standalone",
+ "background_color":"#10100f",
+ "theme_color":"#10100f",
+ "icons":[
+ {"src":"./icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+ {"src":"./icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}
+ ]
 }
