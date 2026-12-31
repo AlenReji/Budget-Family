@@ -1,6 +1,6 @@
 # Budget Family 6.0 — Phase 1 (account foundation)
 
-**Status:** development branch only. The current v5.7.0 live app and shared data remain untouched. Phase 1 is an additive schema proposal for the same Supabase project, not a new paid project or a reset of the old data.
+**Status:** Phase 1 database migration applied and verified on 2026-12-31. The v6 development branch is separate from the current live v5.7.0 application. Only empty v6-specific tables and views were added to the existing Supabase project; no legacy financial data was reset or modified.
 
 ## Approved model
 
@@ -47,3 +47,13 @@ A $75 credit card purchase is an expense, reduces the card's signed balance, and
 6. Only after Phase 1 approval, start the v6 interface. Recurring schedules (manual confirmation), optional savings goal allocations, monthly/category budgets, reporting UI and profile/settings are later phases. Reset existing financial data only after v6 passes acceptance testing and the reset scope is approved.
 
 **Local validation limitation:** the six JavaScript tests run locally, but this environment does not have a PostgreSQL server. Migration/integration execution and authorized-login verification are still required; do not treat the migration as deployed just because it is committed.
+
+## Phase 1 database verification (2026-12-31)
+
+- Applied `budget_family_v6_phase1_accounts` from `database/001-accounts.sql` in the existing project, PostgreSQL 17.
+- Ran the integration test in a rollback-only transaction against the initially empty v6 namespace; balance, expense, payment, statement, revision, foreign-key and nonmember access assertions passed.
+- Ran an additional rollback-only test using the existing family's authorized role and membership, exercising account creation, a linked credit payment, read access and revision-protected update.
+- Confirmed all three v6 tables are empty after rollback, RLS is enabled on all of them, anonymous access is blocked, and the four views use `security_invoker=true`. Legacy table counts were unchanged.
+- Applied the covering index follow-up (`database/002-statement-index.sql`) and confirmed the advisor no longer flags the new composite foreign key as unindexed. New index usage will be assessed once the app has real activity.
+- Existing project-level leaked-password protection warning remains for the Phase 6 security review. No authentication settings were changed.
+- The actual v6 client interface and authenticated browser flow have not been built or tested yet.
