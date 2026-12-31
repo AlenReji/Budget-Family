@@ -46,7 +46,7 @@ A $75 credit card purchase is an expense, reduces the card's signed balance, and
 5. Verify the v6 tables are empty and the authorized shared login is able to read the new views, while a nonmember/anonymous session cannot see them. No real financial records should be added during validation.
 6. Only after Phase 1 approval, start the v6 interface. Recurring schedules (manual confirmation), optional savings goal allocations, monthly/category budgets, reporting UI and profile/settings are later phases. Reset existing financial data only after v6 passes acceptance testing and the reset scope is approved.
 
-**Local validation limitation:** the six JavaScript tests run locally, but this environment does not have a PostgreSQL server. Migration/integration execution and authorized-login verification are still required; do not treat the migration as deployed just because it is committed.
+**Validation:** all six JavaScript tests passed locally; SQL integration and membership-role tests were executed through Supabase as documented below. A browser-based sign-in and the new client interface are still pending.
 
 ## Phase 1 database verification (2026-12-31)
 
