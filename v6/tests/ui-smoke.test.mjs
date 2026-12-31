@@ -13,7 +13,8 @@ class Node {
  replaceChildren(...v){this.children=v;this._text='';}
  setAttribute(k,v){this.attributes[k]=String(v);}
  addEventListener(k,cb){(this.listeners[k]??=[]).push(cb);}
- click(){for(const f of this.listeners.click||[])f({target:this});}
+ get firstChild(){return this._text?{textContent:this._text}:this.children[0];}
+ click(){if(this.disabled)return;for(const f of this.listeners.click||[])f({target:this});}
  focus(){}
  close(){this.open=false;}
  showModal(){this.open=true;}
@@ -48,4 +49,38 @@ test('real UI module renders five tabs, supports sign out and returns to a fresh
  assert.equal(refreshed['app-frame'].hidden,false);assert.equal(refreshed['signed-out'].hidden,true);
  assert.equal(previewSignedOut(storage),false);assert.ok(refreshed.screen.textContent.includes('Cash & savings'));
  refreshed['sign-out'].click();assert.equal(refreshed['signed-out'].hidden,false);
+});
+
+test('unused account with opening debt can be deleted only after confirmation; linked accounts stay protected',async()=>{
+ const ids=fixture(storage); data.clear();
+ await import('../ui.mjs?smoke=delete');
+ const findButton=(root,text)=>flatten(root).find(n=>n.tagName==='button'&&n.textContent===text);
+ findButton(ids.tabs,'Accounts').click();
+ const mastercard=flatten(ids.screen).find(n=>n.className==='account-credit'&&n.textContent.includes('Mastercard'));
+ findButton(mastercard,'Details').click();
+ findButton(ids['sheet-content'],'Edit account').click();
+ assert.equal(findButton(ids['sheet-content'],'Delete account').disabled,true);
+ assert.ok(ids['sheet-content'].textContent.includes('linked transactions, credit statements'));
+ ids['close-sheet'].click();
+ findButton(ids.screen,'Add account').click();
+ const form=flatten(ids['sheet-content']).find(n=>n.tagName==='form');
+ const field=name=>flatten(form).find(n=>n.name===name);
+ field('name').value='Sample LOC';
+ field('type').value='line_of_credit';
+ field('balance').value='75';
+ field('limit').value='100';
+ form.listeners.submit[0]({preventDefault(){}});
+ assert.ok(ids.screen.textContent.includes('Sample LOC'));
+ const card=flatten(ids.screen).find(n=>n.className==='account-credit'&&n.textContent.includes('Sample LOC'));
+ findButton(card,'Details').click();
+ findButton(ids['sheet-content'],'Edit account').click();
+ const del=findButton(ids['sheet-content'],'Delete account');
+ assert.equal(del.disabled,false);
+ window.confirm=()=>false;
+ del.click();
+ assert.ok(ids.screen.textContent.includes('Sample LOC'));
+ window.confirm=message=>{assert.ok(message.includes('Sample LOC')&&message.includes('starting balance'));return true;};
+ del.click();
+ assert.ok(!ids.screen.textContent.includes('Sample LOC'));
+ assert.ok(ids.screen.textContent.includes('Mastercard'));
 });

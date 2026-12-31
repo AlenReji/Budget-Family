@@ -61,6 +61,7 @@ main{padding:23px max(20px,env(safe-area-inset-right)) calc(120px + env(safe-are
 .primary.large{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:53px}
 .primary svg,.secondary svg,.text-button svg{width:19px;height:19px}
 .secondary{background:var(--surface);border:1px solid var(--line);color:var(--text)}
+.secondary.destructive{color:var(--red);border-color:var(--red)}
 .text-button{padding:5px 0;background:none;color:var(--gold);font-size:.875rem}
 .section{display:grid;gap:10px}
 .list{background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
