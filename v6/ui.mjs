@@ -326,7 +326,7 @@ function renderSettings(){
  const rows=append(el('div','list'),append(el('div','setting-row'),el('strong','','Appearance'),themeSelect));
  if(live){rows.append(append(el('div','setting-row'),el('strong','','Ledger'),btn('Refresh',refresh)),append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Session'),el('p','','Shared family login · Sign out clears this device’s session. '))));}
  else rows.append(append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Preview data'),el('p','','Restore the original sample accounts.')),btn('Reset',()=>{model=makeDemo();render();message('Sample data reset.');})));
- screen.append(heading('Settings',live?'Version 6.0':undefined),rows,btn('Sign out',signOut,'secondary signout-full','logout'));
+ screen.append(heading('Settings',live?'Version 6.0.1':undefined),rows,btn('Sign out',signOut,'secondary signout-full','logout'));
 }
 function render(){if(signedOut)return;screen.dataset.page=page;screen.replaceChildren();nav();if(stale)screen.append(append(el('div','error'),el('p','','Ledger needs refreshing before further changes.'),btn('Refresh',refresh)));({home:renderHome,activity:renderActivity,accounts:renderAccounts,bills:renderBills,reports:renderReports,settings:renderSettings}[page]||renderHome)();}
 function showSheet(title){$('sheet-title').textContent=title;content.replaceChildren();if(!sheet.open)sheet.showModal();}
@@ -423,6 +423,26 @@ function openTransaction(preset={},previous=null){
  }
  formView();
 }
+function deleteAccountControls(previous){
+ const controls=el('div','entry-form');
+ const id=previous.id;
+ const linked=[
+   model.transactions.some(t=>t.from_account_id===id||t.to_account_id===id)&&'transactions',
+   model.statements.some(s=>s.account_id===id)&&'credit statements',
+   model.schedules.some(s=>s.account_id===id)&&'recurring bills or income',
+   model.goals.some(g=>g.account_id===id)&&'savings goals',
+   model.accounts.some(a=>a.id!==id&&a.preferred_payment_account_id===id)&&'linked payment accounts'
+  ].filter(Boolean);
+  const deleteError=errorBlock();
+  const del=btn('Delete account',()=>{
+   if(linked.length||busy||stale)return;
+   askRemove('Permanently delete "'+previous.name+'" from Budget Family? This removes its starting balance and cannot be undone. Your real bank account is unaffected.','accounts',previous,del,deleteError);
+  },'secondary destructive');
+  del.disabled=linked.length>0||stale;
+  controls.append(del,deleteError);
+  if(linked.length)controls.append(el('p','muted small','Cannot delete: linked '+linked.join(', ')+'. Keep the history or remove incorrect links first.'));
+ return controls;
+}
 function openAccount(previous=null,defaultType='chequing'){
  if(busy||stale)return;
  showSheet(previous?'Edit account':'Add account');
@@ -440,22 +460,7 @@ function openAccount(previous=null,defaultType='chequing'){
   const archive=btn(previous.is_archived?'Restore account':'Archive account',()=>{
    if(!previous.is_archived&&isCredit(previous.account_type)&&(accountRows(model,'Combined').find(a=>a.id===previous.id)?.outstanding_cents>0||(()=>{const s=latestStatement(previous.id);return s&&statementPreview(s,model.transactions,model.today).statement_remaining_cents>0;})())){error.textContent='Resolve outstanding statements before archiving this credit account.';error.hidden=false;return;}
    if(window.confirm(previous.is_archived?'Restore this account?':'Archive this account? Its existing balance and history will remain.'))mutate('accounts',{is_archived:!previous.is_archived},previous,archive,error);
-  },'secondary');form.append(archive);
-  const linked=[
-   model.transactions.some(t=>t.from_account_id===id||t.to_account_id===id)&&'transactions',
-   model.statements.some(s=>s.account_id===id)&&'credit statements',
-   model.schedules.some(s=>s.account_id===id)&&'recurring bills or income',
-   model.goals.some(g=>g.account_id===id)&&'savings goals',
-   model.accounts.some(a=>a.id!==id&&a.preferred_payment_account_id===id)&&'linked payment accounts'
-  ].filter(Boolean);
-  const deleteError=errorBlock();
-  const del=btn('Delete account',()=>{
-   if(linked.length||busy||stale)return;
-   askRemove('Permanently delete "'+previous.name+'" from Budget Family? This removes its starting balance and cannot be undone. Your real bank account is unaffected.','accounts',previous,del,deleteError);
-  },'secondary destructive');
-  del.disabled=linked.length>0;
-  form.append(del,deleteError);
-  if(linked.length)form.append(el('p','muted small','Cannot delete: linked '+linked.join(', ')+'. Keep the history or remove incorrect links first.'));
+  },'secondary');form.append(deleteAccountControls(previous),archive);
  }
  form.addEventListener('submit',e=>{e.preventDefault();if(busy)return;try{
   const n=name.value.trim();if(!n)throw Error('Enter an account nickname.');
@@ -472,7 +477,7 @@ function showAccount(a){
  if(isCredit(a.account_type)){
   panel.append(append(el('div','metric-row'),metric('Credit limit',a.credit_limit_cents),metric('Available credit',a.available_credit_cents)));
  }
- content.append(panel,btn('Edit account',()=>openAccount(account(a.id)),'secondary'));
+ content.append(panel,btn('Edit account',()=>openAccount(account(a.id)),'secondary'),deleteAccountControls(account(a.id)));
  if(a.account_type==='savings'&&!a.is_archived)content.append(btn('Savings goals',()=>{closeSheet();reportView='goals';navigate('reports');},'secondary'));
  if(isCredit(a.account_type)){
   const statements=model.statements.filter(s=>s.account_id===a.id).sort((a,b)=>b.due_date.localeCompare(a.due_date));

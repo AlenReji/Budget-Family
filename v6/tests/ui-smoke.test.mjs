@@ -58,6 +58,7 @@ test('unused account with opening debt can be deleted only after confirmation; l
  findButton(ids.tabs,'Accounts').click();
  const mastercard=flatten(ids.screen).find(n=>n.className==='account-credit'&&n.textContent.includes('Mastercard'));
  findButton(mastercard,'Details').click();
+ assert.equal(findButton(ids['sheet-content'],'Delete account').disabled,true);
  findButton(ids['sheet-content'],'Edit account').click();
  assert.equal(findButton(ids['sheet-content'],'Delete account').disabled,true);
  assert.ok(ids['sheet-content'].textContent.includes('linked transactions, credit statements'));
@@ -73,7 +74,11 @@ test('unused account with opening debt can be deleted only after confirmation; l
  assert.ok(ids.screen.textContent.includes('Sample LOC'));
  const card=flatten(ids.screen).find(n=>n.className==='account-credit'&&n.textContent.includes('Sample LOC'));
  findButton(card,'Details').click();
+ assert.equal(findButton(ids['sheet-content'],'Delete account').disabled,false);
  findButton(ids['sheet-content'],'Edit account').click();
+ assert.equal(findButton(ids['sheet-content'],'Delete account').disabled,false);
+ ids['close-sheet'].click();
+ findButton(card,'Details').click();
  const del=findButton(ids['sheet-content'],'Delete account');
  assert.equal(del.disabled,false);
  window.confirm=()=>false;
