@@ -29,9 +29,9 @@ export function makeDemo(today=todayMoncton()){
    {id:'st-f',account_id:'f-card',statement_balance_cents:82500,minimum_cents:4500,due_date:addDays(today,12)}
   ],
   schedules:[
-   {id:'electric',kind:'expense',account_id:'joint',name:'Electricity',category:'Utilities',amount_cents:15000,due_date:addDays(today,2)},
-   {id:'internet',kind:'expense',account_id:'f-cheq',name:'Internet',category:'Utilities',amount_cents:9600,due_date:addDays(today,8)},
-   {id:'salary',kind:'income',account_id:'a-cheq',name:'Salary',category:'Salary',amount_cents:180000,due_date:addDays(today,10)}
+   {id:'electric',kind:'expense',account_id:'joint',name:'Electricity',category:'Utilities',amount_cents:15000,frequency:'monthly',first_due_date:addDays(today,2),is_active:true},
+   {id:'internet',kind:'expense',account_id:'f-cheq',name:'Internet',category:'Utilities',amount_cents:9600,frequency:'monthly',first_due_date:addDays(today,8),is_active:true},
+   {id:'salary',kind:'income',account_id:'a-cheq',name:'Salary',category:'Salary',amount_cents:180000,frequency:'biweekly',first_due_date:addDays(today,10),is_active:true}
   ],
   monthlyBudget:300000
  };

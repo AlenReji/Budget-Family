@@ -179,3 +179,11 @@ h2{font-size:1.08rem}
 @media(min-width:600px){.preview-strip{padding-left:34px;padding-right:34px}.balance-panel{padding:25px 24px}.list-row{padding:14px 20px}#screen{gap:20px}}
 @media(max-width:500px){dialog{width:100%;max-width:100%;margin:auto auto 0;border-radius:22px 22px 0 0;border-bottom:0;padding:20px 18px calc(19px + env(safe-area-inset-bottom));max-height:calc(100dvh - env(safe-area-inset-top) - 12px)}}
 @media(max-width:359px){.app-header{padding-left:14px;padding-right:14px}.preview-strip{padding-left:14px;padding-right:14px}.brand{font-size:.91rem;gap:6px}.brand-mark{width:28px;height:28px}.header-actions{gap:4px}.signout-button{padding:7px 6px;font-size:.72rem}.signout-button svg{display:none}.balance-panel{padding:16px 13px}.list-row{padding:10px 9px;gap:8px;grid-template-columns:30px minmax(0,1fr) auto}.row-icon{width:30px;height:30px}}
+
+[hidden]{display:none!important}
+.entry-form .entry-form{margin:0;gap:10px}
+.row-end .text-button{font-size:.77rem;min-height:30px;padding:3px 0}
+.credit-actions{flex-wrap:wrap}
+.credit-actions>button{flex:1;min-width:110px}
+#login-form{margin-top:18px;text-align:left}
+#login-form .primary{width:100%}

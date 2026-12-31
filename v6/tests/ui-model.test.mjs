@@ -33,8 +33,8 @@ test('upcoming confirmations and filters do not change balances until recorded',
  assert.ok(dueItems(m,'Combined').some(x=>x.kind==='income'));
  assert.equal(dueItems(m,'Alen').some(x=>x.id==='electric'),false);
  assert.equal(dashboard(m,'Combined').cash_cents,initial.cash_cents);
- m.transactions.push({id:'paid-electric',kind:'expense',from_account_id:'joint',amount_cents:15000,transaction_date:m.today,category:'Utilities',schedule_id:'electric'});
- assert.equal(dueItems(m,'Combined').some(x=>x.id==='electric'),false);
+ m.transactions.push({id:'paid-electric',kind:'expense',from_account_id:'joint',amount_cents:15000,transaction_date:m.today,category:'Utilities',schedule_id:'electric',scheduled_date:m.schedules[0].first_due_date});
+ assert.equal(dueItems(m,'Combined').find(x=>x.id==='electric').due_date,'2027-02-02');
  assert.equal(dashboard(m,'Combined').expense_cents,initial.expense_cents+15000);
  assert.ok(spendingCategories(m,'Combined').some(([k,v])=>k==='Utilities'&&v===15000));
 });
@@ -43,4 +43,10 @@ test('sample dates and ownership scope',()=>{
  const m=makeDemo('2027-01-01');assert.ok(m.transactions.every(t=>t.transaction_date<=m.today));
  assert.ok(scopedActivity(m.transactions,m.accounts,'Feba').some(t=>t.id==='t8'));
  assert.ok(!scopedActivity(m.transactions,m.accounts,'Alen').some(t=>t.id==='t4'));
+});
+
+test('one current credit statement reminder per card, never sum historical statements',()=>{
+ const m=makeDemo('2026-12-31');
+ m.statements.push({id:'new-cycle',account_id:'a-card',statement_balance_cents:74000,minimum_cents:5000,due_date:'2027-02-05'});
+ assert.deepEqual(dueItems(m,'Alen').filter(x=>x.kind==='credit').map(x=>x.statement_id),['new-cycle']);
 });

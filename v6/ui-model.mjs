@@ -1,3 +1,4 @@
+import {nextOccurrence} from './recurring.mjs';
 import {activityTotals,balancePreview,creditPreview,isCredit,statementPreview} from './ledger.mjs';
 export const OWNERS=Object.freeze(['Combined','Alen','Feba']);
 export const TYPES=Object.freeze({chequing:'Chequing',savings:'Savings',credit_card:'Credit card',line_of_credit:'Line of credit',cash:'Cash',investment:'Investment',other:'Other'});
@@ -35,10 +36,21 @@ export function dashboard(model,owner){
 }
 export function dueItems(model,owner){
  const accountById=new Map(model.accounts.map(a=>[a.id,a]));
- const items=model.schedules.filter(s=>!model.transactions.some(t=>t.schedule_id===s.id)&& (owner==='Combined'||accountById.get(s.account_id)?.owner===owner))
-  .map(s=>({...s,owner:accountById.get(s.account_id)?.owner}));
+ const items=[];
+ for(const s of model.schedules){
+  const a=accountById.get(s.account_id);
+  if(!a||a.is_archived||!(owner==='Combined'||a.owner===owner))continue;
+  const due=s.frequency?nextOccurrence(s,model.transactions):(!model.transactions.some(t=>t.schedule_id===s.id)?s.due_date:null);
+  if(due)items.push({...s,schedule_id:s.id,due_date:due,owner:a.owner});
+ }
+ // A new credit statement replaces the current reminder. Historical statement
+ // balances may overlap, so never show them as independent bills to be added.
+ const latest=new Map();
  for(const s of model.statements){
-  const a=accountById.get(s.account_id);if(!a||!(owner==='Combined'||a.owner===owner))continue;
+  const prior=latest.get(s.account_id);if(!prior||s.due_date>prior.due_date)latest.set(s.account_id,s);
+ }
+ for(const s of latest.values()){
+  const a=accountById.get(s.account_id);if(!a||a.is_archived||!(owner==='Combined'||a.owner===owner))continue;
   const status=statementPreview(s,model.transactions,model.today);
   if(status.minimum_remaining_cents<=0)continue;
   items.push({id:s.id,statement_id:s.id,kind:'credit',name:a.name+' payment',account_id:a.id,owner:a.owner,due_date:s.due_date,amount_cents:status.minimum_remaining_cents});

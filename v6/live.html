@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-mode="live">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10100f">
+  <meta name="description" content="Budget Family 6.0 — a simple account-based family budget.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' data:; connect-src https://wwjfvvwitmqrjqkfmtze.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Budget Family · v6 development</title>
+  <link rel="stylesheet" href="./ui.css">
+  <script defer src="../config.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1"></script>
+  <script type="module" src="./ui.mjs"></script>
+</head>
+<body>
+  <div class="app-frame" id="app-frame" hidden>
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">BF</span>
+        <span>Budget Family</span>
+      </div>
+      <div class="header-actions">
+        <button class="icon-button" id="settings" type="button" aria-label="Settings"></button>
+        <button class="signout-button" id="sign-out" type="button">Sign out</button>
+      </div>
+    </header>
+    <div class="preview-strip">v6 development · Separate from the current app</div>
+    <main id="main" tabindex="-1">
+      <section aria-live="polite" id="screen">
+        <h1>Budget Family</h1>
+        <p>Loading Budget Family…</p>
+      </section>
+    </main>
+    <nav class="bottom-nav" id="tabs" aria-label="Main navigation"></nav>
+  </div>
+  <section id="signed-out" class="signed-out" aria-labelledby="signed-out-title">
+    <div class="signin-panel">
+      <div class="brand signin-brand"><span class="brand-mark" aria-hidden="true">BF</span><span>Budget Family</span></div>
+      <h1 id="signed-out-title" tabindex="-1">Welcome back</h1>
+      <p class="muted">Use your existing shared Budget Family email and password.</p>
+      <form id="login-form" class="entry-form">
+        <label class="field">Email<input type="email" name="email" required autocomplete="username"></label>
+        <label class="field">Password<input type="password" name="password" required autocomplete="current-password"></label>
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <button id="login-submit" class="primary large" type="submit">Sign in</button>
+      </form>
+      <p class="muted small">Development build · New v6 ledger only</p>
+    </div>
+  </section>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-top"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" class="icon-button" aria-label="Close"></button></div>
+    <div id="sheet-content"></div>
+  </dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <noscript>Budget Family requires JavaScript to display the app.</noscript>
+</body>
+</html>
