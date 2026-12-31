@@ -41,6 +41,8 @@ begin
   delete from public.family_savings;
   delete from public.family_goals;
   delete from public.family_transactions;
+  -- The existing debt trigger requires history to be removed first.
+  update public.family_debts set events = '[]'::jsonb, statements = '{}'::jsonb;
   delete from public.family_debts;
   delete from public.family_recurring;
   delete from public.family_salary_schedules;
