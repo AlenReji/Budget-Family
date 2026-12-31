@@ -33,6 +33,10 @@ export function makeDemo(today=todayMoncton()){
    {id:'internet',kind:'expense',account_id:'f-cheq',name:'Internet',category:'Utilities',amount_cents:9600,frequency:'monthly',first_due_date:addDays(today,8),is_active:true},
    {id:'salary',kind:'income',account_id:'a-cheq',name:'Salary',category:'Salary',amount_cents:180000,frequency:'biweekly',first_due_date:addDays(today,10),is_active:true}
   ],
-  monthlyBudget:300000
+  goals:[
+   {id:'g1',account_id:'a-save',name:'Emergency fund',target_cents:500000,allocated_cents:120000,target_date:null},
+   {id:'g2',account_id:'f-save',name:'Vacation',target_cents:250000,allocated_cents:80000,target_date:null}
+  ],
+  budgets:[{id:'b1',month,overall_cents:300000,category_limits:{Groceries:50000,'Dining out':25000,Fuel:20000}}]
  };
 }

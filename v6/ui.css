@@ -187,3 +187,24 @@ h2{font-size:1.08rem}
 .credit-actions>button{flex:1;min-width:110px}
 #login-form{margin-top:18px;text-align:left}
 #login-form .primary{width:100%}
+.report-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.report-tabs button{padding:8px 4px}
+.report-amount .metric-row{margin-top:8px}
+.budget-line{padding:12px 16px;border-bottom:1px solid var(--line);display:grid;gap:7px}
+.budget-line:last-child{border-bottom:none}
+.budget-line .category-row{padding:0;border:0;min-height:24px}
+.budget-line progress{width:100%;height:8px}
+.budget-line p{margin:0}
+.budget-line strong,.category-row span{overflow-wrap:anywhere}
+.monthly-row{display:grid;gap:6px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.monthly-row:last-child{border-bottom:none}
+.monthly-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.monthly-metrics>div{display:grid;gap:2px}
+.monthly-metrics small{color:var(--muted);font-size:12px}
+.goal-account-summary{display:grid;gap:8px}
+.budget-details summary{cursor:pointer;padding:9px 0;font-weight:600}
+.budget-details[open]{display:grid;gap:10px}
+.balance-panel>progress{width:100%;margin-top:14px}
+.preview-test-link{color:var(--gold);font-weight:650;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:500px){.monthly-metrics .money{font-size:.9rem}.budget-line{padding:11px 12px}.budget-line .category-row{gap:6px;align-items:flex-start}.budget-line .category-row .money{text-align:right}.report-tabs button{font-size:.8rem}.budget-line .heading-row>strong{min-width:0;overflow-wrap:anywhere}}
+
+.preview-strip:has(.preview-test-link){display:flex;justify-content:space-between;align-items:center;gap:12px}.preview-test-link{padding:6px 0}

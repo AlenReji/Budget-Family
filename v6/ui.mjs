@@ -4,6 +4,8 @@ import {OWNERS,TYPES,money,person,dateLabel,monthLabel,accountRows,dashboard,due
 import {ACCOUNT_TYPES,isCredit,openingBalanceCents,parseCAD,transactionDraft,statementPreview} from './ledger.mjs';
 import {FREQUENCIES,nextMonth,occurrences} from './recurring.mjs';
 import {emptyModel,makeLiveData} from './live-data.mjs';
+import {allocationAvailable,budgetFor,periodReport,savingsPlan,shiftMonth} from './planning.mjs';
+import {downloadReport,clearReportDownloads} from './report-pdf.mjs';
 
 const $=id=>document.getElementById(id);
 const screen=$('screen'),sheet=$('sheet'),content=$('sheet-content');
@@ -49,32 +51,34 @@ const sessionStore=()=>{try{return window.sessionStorage;}catch{return null;}};
 const live=document.documentElement.dataset.mode==='live';
 let signedOut=live||previewSignedOut(sessionStore());
 let model=live?emptyModel():makeDemo(),page='home',owner='Combined',activityType='all',toastTimer;
-let backend,busy=false,stale=false;
+let backend,busy=false,stale=false,generation=0;
+let reportView='overview',reportKind='month',reportMonth=model.today.slice(0,7),reportYear=model.today.slice(0,4),budgetMonth=reportMonth;
 const saveLabel=label=>live?label:label.replace('Save','Save sample');
-function resetModel(){model=live?emptyModel():makeDemo();page='home';owner='Combined';activityType='all';stale=false;}
-function clearSession(){closeSheet();content.replaceChildren();clearTimeout(toastTimer);$('toast').hidden=true;signedOut=true;resetModel();showSignedOut();window.scrollTo({top:0,behavior:'auto'});}
+function resetModel(){model=live?emptyModel():makeDemo();page='home';owner='Combined';activityType='all';stale=false;reportView='overview';reportKind='month';reportMonth=model.today.slice(0,7);reportYear=model.today.slice(0,4);budgetMonth=reportMonth;}
+function clearSession(){generation++;busy=false;clearReportDownloads();closeSheet();content.replaceChildren();clearTimeout(toastTimer);$('toast').hidden=true;signedOut=true;resetModel();showSignedOut();window.scrollTo({top:0,behavior:'auto'});}
 async function refresh(){
  if(!live||signedOut||busy)return;
- busy=true;
- try{const next=await backend.load();if(!signedOut){model=next;stale=false;render();message('Up to date.');}}
- catch(e){if(!signedOut){stale=true;render();message('Could not refresh. Check your connection.');}}
- finally{busy=false;}
+ const run=generation;busy=true;
+ try{const next=await backend.load();if(run===generation&&!signedOut){model=next;stale=false;render();message('Up to date.');}}
+ catch(e){if(run===generation&&!signedOut){stale=true;render();message('Could not refresh. Check your connection.');}}
+ finally{if(run===generation)busy=false;}
 }
 async function mutate(key,row,previous,save,error,remove=false){
  if(busy||signedOut)return;
  if(stale){error.textContent='Refresh the ledger before making changes.';error.hidden=false;return;}
- busy=true;save.disabled=true;error.hidden=true;
+ const run=generation;busy=true;save.disabled=true;error.hidden=true;
  try{
   if(live){if(remove)await backend.remove(key,previous);else await backend.save(key,row,previous);
-   try{const next=await backend.load();if(!signedOut)model=next;}catch{stale=true;}
+   if(run!==generation||signedOut)return;
+   try{const next=await backend.load();if(run===generation&&!signedOut)model=next;}catch{if(run===generation)stale=true;}
   }else{
    if(remove)model[key]=model[key].filter(r=>r.id!==previous.id);
    else if(previous)model[key]=model[key].map(r=>r.id===previous.id?{...r,...row}:r);
    else model[key].push(row);
   }
-  if(!signedOut){closeSheet();render();message(stale?'Saved. Refresh before making other changes.':remove?'Removed.':live?'Saved.':'Sample saved.');}
- }catch(e){if(!signedOut){error.textContent=e.message+' If unsure whether it saved, close and refresh.';error.hidden=false;}}
- finally{busy=false;save.disabled=false;}
+  if(run===generation&&!signedOut){closeSheet();render();message(stale?'Saved. Refresh before making other changes.':remove?'Removed.':live?'Saved.':'Sample saved.');}
+ }catch(e){if(run===generation&&!signedOut){error.textContent=e.message+' If unsure whether it saved, close and refresh.';error.hidden=false;}}
+ finally{if(run===generation)busy=false;save.disabled=false;}
 }
 function errorBlock(){const e=el('p','error');e.hidden=true;e.setAttribute('role','alert');return e;}
 function askRemove(label,key,row,button,error){if(window.confirm(label))mutate(key,null,row,button,error,true);}
@@ -89,20 +93,24 @@ function showSignedOut(focus=true){
   if(focus)$('signed-out-title').focus({preventScroll:true});
 }
 function signOut(){
-  if(busy)return;
   if(live){
-   clearSession();busy=true;
-   backend?.signOut().catch(()=>{if($('login-error')){$('login-error').textContent='Session cleared on this page. Reload before signing in again.';$('login-error').hidden=false;$('login-submit').disabled=true;}}).finally(()=>{busy=false;});
+   if(signedOut)return;
+   clearSession();const run=generation;busy=true;
+   const submit=$('login-submit'),error=$('login-error');submit.disabled=true;error.hidden=true;
+   backend?.signOut().then(()=>{if(run===generation)submit.disabled=false;}).catch(()=>{
+    if(run===generation){error.textContent='Your local session was cleared. Reload before signing in again.';error.hidden=false;}
+   }).finally(()=>{if(run===generation)busy=false;});
    return;
   }
-  closeSheet();content.replaceChildren();clearTimeout(toastTimer);$('toast').hidden=true;
+  if(busy)return;
+  clearReportDownloads();closeSheet();content.replaceChildren();clearTimeout(toastTimer);$('toast').hidden=true;
   signedOut=true;setPreviewSignedOut(sessionStore(),true);
-  model=makeDemo();page='home';owner='Combined';activityType='all';
+  resetModel();
   showSignedOut();window.scrollTo({top:0,behavior:'auto'});
 }
 function openPreview(){
   signedOut=false;setPreviewSignedOut(sessionStore(),false);
-  model=makeDemo();page='home';owner='Combined';activityType='all';
+  resetModel();
   $('signed-out').hidden=true;$('app-frame').hidden=false;
   render();$('main').focus({preventScroll:true});
 }
@@ -191,24 +199,132 @@ function renderBills(){
  for(const s of schedules){const row=listRow(s.kind==='income'?'income':'bills',s.name,FREQUENCIES[s.frequency]+' · '+accountName(s.account_id),money(s.amount_cents),s.is_active?'Active':'Paused');row.querySelector('.row-end').append(btn('Edit',()=>openSchedule(s.kind,s),'text-button'));list.append(row);}
  screen.append(section('Recurring schedules',schedules.length?list:empty('Add a recurring bill or salary to get reminders.')));
 }
-function renderReports(){
- screen.append(heading('Reports',monthLabel(model.today)),scope());
- const m=dashboard(model,owner);screen.append(append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Income less expenses'),el('strong','balance-value money',money(m.net_income_cents))),append(el('div','metric-row'),metric('Income',m.income_cents,'positive'),metric('Expenses',m.expense_cents))));
- if(owner==='Combined'&&model.monthlyBudget>0){
-  const progress=el('progress','');progress.max=model.monthlyBudget;progress.value=Math.min(m.expense_cents,model.monthlyBudget);
-  progress.setAttribute('aria-label','Monthly budget usage');
-  const card=append(el('div','report-amount'),el('h2','','Monthly budget'),el('strong','money',money(m.expense_cents)+' / '+money(model.monthlyBudget)),progress,el('p','muted small',m.expense_cents<=model.monthlyBudget?money(model.monthlyBudget-m.expense_cents)+' remaining':money(m.expense_cents-model.monthlyBudget)+' over budget'));
-  screen.append(card);
+function reportTabs(){
+ const tabs=el('div','filter-tabs report-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','Report sections');
+ for(const [value,label] of [['overview','Overview'],['budget','Budget'],['goals','Savings']]){
+  const b=btn(label,()=>{reportView=value;render();},'');b.setAttribute('aria-pressed',String(reportView===value));tabs.append(b);
+ }return tabs;
+}
+function progressBar(value,max,label){
+ const p=el('progress');p.max=Math.max(1,max);p.value=Math.min(Math.max(0,value),p.max);p.setAttribute('aria-label',label);return p;
+}
+function readPeriod(){
+ let r;
+ try{r=periodReport(model,owner,reportKind,reportKind==='year'?reportYear:reportMonth);}catch{reportYear=model.today.slice(0,4);reportMonth=model.today.slice(0,7);r=periodReport(model,owner,reportKind,reportKind==='year'?reportYear:reportMonth);}
+ return r;
+}
+function renderOverview(){
+ screen.append(scope());
+ const mode=el('div','filter-tabs');mode.setAttribute('aria-label','Report period');
+ for(const [k,label] of [['month','Monthly'],['year','Annual']]){const b=btn(label,()=>{reportKind=k;render();},'');b.setAttribute('aria-pressed',String(reportKind===k));mode.append(b);}
+ const current=model.today.slice(0,7);
+ if(reportKind==='month'){
+  const date=input('month','month',reportMonth,{max:current,min:'0002-01','aria-label':'Report month'});date.addEventListener('change',()=>{if(date.value&&date.value<=current){reportMonth=date.value;render();}});screen.append(mode,field('Report month',date));
+ }else{
+  const years=[...new Set([model.today.slice(0,4),reportYear,...model.transactions.map(t=>t.transaction_date.slice(0,4))])].sort().reverse();
+  // Include empty historical years between the first entry and this year, up to 30.
+  const year=Number(model.today.slice(0,4));for(let i=1;i<=10;i++)if(!years.includes(String(year-i)))years.push(String(year-i));
+  const choice=select('year',years.sort().reverse().map(y=>[y,y]),reportYear);choice.addEventListener('change',()=>{reportYear=choice.value;render();});screen.append(mode,field('Report year',choice));
  }
- const rows=el('div','list');for(const [category,value] of spendingCategories(model,owner))rows.append(append(el('div','category-row'),el('span','',category),el('strong','money',money(value))));
- screen.append(section('Spending by category',rows.children.length?rows:empty('No expenses recorded.')));
+ const r=readPeriod(),m=r.totals,p=r.previous,periodLabel=reportKind==='year'?reportYear:monthLabel(reportMonth+'-01');
+ screen.append(append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Income less expenses'),el('strong','balance-value money',money(m.net_income_cents)),el('span','period',periodLabel+' · Recorded transactions')),append(el('div','metric-row'),metric('Income',m.income_cents,'positive'),metric('Expenses',m.expense_cents))));
+ const comp=append(el('div','report-amount'),el('p','muted small',r.priorStart+' to '+r.priorEnd),append(el('div','metric-row'),metric('Previous income',p.income_cents),metric('Previous expenses',p.expense_cents)),append(el('div','credit-meta'),el('span','','Previous income less expenses'),el('strong','money',money(p.net_income_cents))));
+ screen.append(section('Previous period',comp));
+ const rows=el('div','list');for(const [category,value] of r.categories){const row=append(el('div','budget-line'),append(el('div','category-row'),el('span','',category),el('strong','money',money(value))),progressBar(value,m.expense_cents,category+' share of spending'));rows.append(row);}
+ screen.append(section('Spending by category',r.categories.length?rows:empty('No expenses recorded.')));
+ if(r.months.length){const months=el('div','list');for(const m of r.months)months.append(append(el('div','monthly-row'),el('strong','',monthLabel(m.month+'-01')),append(el('div','monthly-metrics'),append(el('div'),el('small','','Income'),el('span','money positive',money(m.income_cents))),append(el('div'),el('small','','Expenses'),el('span','money',money(m.expense_cents))))));screen.append(section('Month by month',months));}
+ screen.append(btn('Export PDF',()=>{if(signedOut)return;try{downloadReport(r,{budget:owner==='Combined'&&r.kind==='month'?budgetFor(model,r.value).saved:null,sample:!live});message('Report prepared. Check downloads.');}catch{message('PDF could not be prepared.');}},'secondary large'));
+}
+function renderBudget(){
+ const d=input('budget-month','month',budgetMonth,{min:'0002-01','aria-label':'Budget month'});d.addEventListener('change',()=>{if(d.value){budgetMonth=d.value;render();}});
+ const b=budgetFor(model,budgetMonth),saved=b.saved;
+ screen.append(field('Family budget month',d),btn(saved?'Edit monthly budget':'Set monthly budget',()=>openBudget(budgetMonth),'primary large'));
+ if(!saved){screen.append(empty(b.previous?'No budget for this month. Set it using your previous limits.':'Set a monthly spending limit and optional category limits.'));return;}
+ if(saved.overall_cents){
+  const limit=Number(saved.overall_cents),remaining=limit-b.expenses;
+  screen.append(append(el('div','balance-panel'),append(el('div','balance-main'),el('span','balance-label',remaining>=0?'Budget remaining':'Over budget'),el('strong','money balance-value '+(remaining<0?'negative':''),money(Math.abs(remaining))),el('span','period',money(b.expenses)+' spent of '+money(limit))),progressBar(b.expenses,limit,'Family spending against monthly budget')));
+ }
+ const rows=el('div','list');
+ for(const [cat,limit] of Object.entries(saved.category_limits||{}).sort(([a],[b])=>a.localeCompare(b))){
+  const spent=b.categories.get(cat)||0,remaining=limit-spent;
+  rows.append(append(el('div','budget-line'),append(el('div','category-row'),el('strong','',cat),el('strong','money '+(remaining<0?'negative':''),money(spent)+' / '+money(limit))),progressBar(spent,limit,cat+' budget usage'),el('p','muted small '+(remaining<0?'negative':''),money(Math.abs(remaining))+(remaining<0?' over':' remaining'))));
+ }
+ screen.append(section('Category limits',rows.children.length?rows:empty('No category limits set.')));
+}
+function renderGoals(){
+ screen.append(scope());const plan=savingsPlan(model,owner);
+ screen.append(append(el('section','balance-panel'),append(el('div','balance-main'),el('span','balance-label','Actual savings balance'),el('strong','balance-value money',money(plan.balance))),append(el('div','metric-row'),metric('Assigned to goals',plan.assigned),metric('Unassigned',plan.available))));
+ if(plan.shortfall)screen.append(el('p','error','Savings allocations exceed available funds by '+money(plan.shortfall)+'. Adjust your goals after the withdrawal.'));
+ screen.append(btn('Add savings goal',()=>openGoal(),'primary large','plus'));
+ for(const a of plan.rows){
+  const group=el('div','list');
+  for(const g of a.goals){
+   const row=append(el('div','budget-line'),append(el('div','heading-row'),el('strong','',g.name),btn('Edit',()=>openGoal(g),'text-button')),append(el('div','category-row'),el('span','muted','Assigned / target'),el('strong','money',money(g.allocated_cents)+' / '+money(g.target_cents))),progressBar(g.allocated_cents,g.target_cents,g.name+' assigned toward target'));
+   if(g.target_date)row.append(el('p','muted small','Target '+g.target_date));
+   if(a.shortfall)row.append(el('p','error small','Account allocation exceeds available savings.'));
+   group.append(row);
+  }
+  const detail=append(el('div','goal-account-summary'),el('span','muted small',money(a.balance)+' actual balance · '+money(a.available)+' unassigned'));
+  if(group.children.length)detail.append(group);else detail.append(empty('No goals assigned to this account.'));
+  screen.append(section(person(a.owner)+' · '+a.name,detail));
+ }
+ if(!plan.rows.length)screen.append(empty('Add a savings account first, then assign money already saved.'));
+}
+function renderReports(){
+ screen.append(heading('Reports'),reportTabs());
+ ({overview:renderOverview,budget:renderBudget,goals:renderGoals}[reportView]||renderOverview)();
+}
+function openBudget(month){
+ if(busy||stale)return;
+ const {saved,previous}=budgetFor(model,month),initial=saved||previous;
+ const id=saved?.id||draftId(),form=el('form','entry-form'),overall=input('overall','number',centsInput(initial?.overall_cents),{step:'.01',min:'.01',inputmode:'decimal',placeholder:'Optional'});
+ showSheet(saved?'Edit '+monthLabel(month+'-01')+' budget':'Set '+monthLabel(month+'-01')+' budget');
+ if(!saved&&previous)form.append(el('p','muted small','Prefilled from '+monthLabel(previous.month)+'. Save to set this month’s limits.'));
+ form.append(field('Overall spending limit (CAD)',overall));
+ const details=el('details','budget-details');const count=Object.keys(initial?.category_limits||{}).length;details.append(el('summary','',count?'Category limits ('+count+' set)':'Category limits (optional)'));
+ const limits=Object.create(null),categories=[...new Set([...CATEGORIES.expense,...Object.keys(initial?.category_limits||{}),...model.transactions.filter(t=>t.kind==='expense').map(t=>t.category).filter(Boolean)])].sort();
+ for(const cat of categories){const control=input('limit','number',centsInput(initial?.category_limits?.[cat]),{step:'.01',min:'.01',inputmode:'decimal',placeholder:'No limit'});limits[cat]=control;details.append(field(cat+' (CAD)',control));}
+ 
+ const error=errorBlock(),save=el('button','primary large',saveLabel('Save budget'));save.type='submit';
+ form.append(details,error,save);
+ if(saved){const del=btn('Remove this month’s budget',()=>askRemove('Remove only this month’s limits? Recorded transactions will stay.','budgets',saved,del,error),'secondary');form.append(del);}
+ form.addEventListener('submit',e=>{e.preventDefault();if(busy)return;try{
+  const row={month:month+'-01',overall_cents:overall.value?parseCAD(overall.value,{positive:true}):null,category_limits:Object.fromEntries(Object.entries(limits).filter(([,v])=>v.value).map(([cat,v])=>[cat,parseCAD(v.value,{positive:true})]))};
+  if(row.overall_cents==null&&!Object.keys(row.category_limits).length)throw Error('Enter an overall or category limit.');
+  if(!saved)row.id=id;mutate('budgets',row,saved,save,error);
+ }catch(e){error.textContent=e.message;error.hidden=false;}});
+ content.append(form);
+}
+function openGoal(previous=null){
+ if(busy||stale)return;
+ const plan=savingsPlan(model,'Combined'),accounts=plan.rows;
+ if(!accounts.length){message('Add a savings account first.');openAccount(null,'savings');return;}
+ const visible=savingsPlan(model,owner).rows,preferred=previous?.account_id||visible[0]?.id||accounts[0]?.id;
+ const id=previous?.id||draftId(),form=el('form','entry-form'),name=input('name','text',previous?.name||'',{required:'',maxlength:'80',placeholder:'e.g. Emergency fund'}),acc=select('account',accounts.map(a=>[a.id,person(a.owner)+' · '+a.name]),preferred),target=input('target','number',centsInput(previous?.target_cents),{required:'',step:'.01',min:'.01',inputmode:'decimal'}),allocated=input('allocated','number',centsInput(previous?.allocated_cents??0),{required:'',step:'.01',min:'0',inputmode:'decimal'}),date=input('target-date','date',previous?.target_date||'');
+ showSheet(previous?'Edit savings goal':'Add savings goal');
+ const info=el('p','muted small');
+ function sync(){info.textContent=money(allocationAvailable(model,acc.value,previous?.id))+' available for this goal. Assignment does not move money.';}
+ acc.addEventListener('change',sync);sync();
+ const assign=btn('Assign available savings',()=>{try{allocated.value=centsInput(Math.min(parseCAD(target.value,{positive:true}),allocationAvailable(model,acc.value,previous?.id)));}catch{message('Enter target amount first.');}},'secondary');
+ const error=errorBlock(),save=el('button','primary large',saveLabel('Save goal'));save.type='submit';
+ form.append(field('Goal name',name),field('Savings account',acc),field('Target (CAD)',target),field('Amount assigned (CAD)',allocated),info,assign,field('Target date (optional)',date),error,save);
+ if(previous){const del=btn('Remove goal',()=>askRemove('Remove this goal? The actual savings balance will stay.','goals',previous,del,error),'secondary');form.append(del);}
+ form.addEventListener('submit',e=>{e.preventDefault();if(busy)return;try{
+  const row={account_id:acc.value,name:name.value.trim(),target_cents:parseCAD(target.value,{positive:true}),allocated_cents:parseCAD(allocated.value),target_date:date.value||null};
+  if(!row.name)throw Error('Enter a goal name.');
+  if(row.allocated_cents>row.target_cents)throw Error('Assigned amount cannot exceed the target.');
+  const increased=!previous||previous.account_id!==row.account_id||row.allocated_cents>previous.allocated_cents;
+  if(increased&&row.allocated_cents>allocationAvailable(model,row.account_id,previous?.id))throw Error('Not enough unassigned savings. Transfer funds to the account first.');
+  if(!previous)row.id=id;mutate('goals',row,previous,save,error);
+ }catch(e){error.textContent=e.message;error.hidden=false;}});
+ content.append(form);
 }
 function renderSettings(){
  const themeSelect=el('select');themeSelect.setAttribute('aria-label','Appearance');
  for(const [v,l] of [['dark','Dark'],['light','Light']]){const o=el('option','',l);o.value=v;themeSelect.append(o);}
  themeSelect.value=theme;themeSelect.addEventListener('change',()=>setTheme(themeSelect.value));
  const rows=append(el('div','list'),append(el('div','setting-row'),el('strong','','Appearance'),themeSelect));
- if(live)rows.append(append(el('div','setting-row'),el('strong','','Ledger'),btn('Refresh',refresh)));
+ if(live){rows.append(append(el('div','setting-row'),el('strong','','Ledger'),btn('Refresh',refresh)),append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Session'),el('p','','Shared family login · Sign out clears this device’s session. '))));}
  else rows.append(append(el('div','setting-row'),append(el('div','row-text'),el('strong','','Preview data'),el('p','','Restore the original sample accounts.')),btn('Reset',()=>{model=makeDemo();render();message('Sample data reset.');})));
  screen.append(heading('Settings'),rows,btn('Sign out',signOut,'secondary signout-full','logout'));
 }
@@ -307,11 +423,11 @@ function openTransaction(preset={},previous=null){
  }
  formView();
 }
-function openAccount(previous=null){
+function openAccount(previous=null,defaultType='chequing'){
  if(busy||stale)return;
  showSheet(previous?'Edit account':'Add account');
  const id=previous?.id||draftId();
- const form=el('form','entry-form'),name=input('name','text',previous?.name||'',{required:'',maxlength:'80'}),type=select('type',ACCOUNT_TYPES.map(t=>[t,TYPES[t]]),previous?.account_type||'chequing'),who=select('owner',[['Alen','Alen'],['Feba','Feba'],['Shared','Joint']],previous?.owner||(owner==='Combined'?'Shared':owner));
+ const form=el('form','entry-form'),name=input('name','text',previous?.name||'',{required:'',maxlength:'80'}),type=select('type',ACCOUNT_TYPES.map(t=>[t,TYPES[t]]),previous?.account_type||defaultType),who=select('owner',[['Alen','Alen'],['Feba','Feba'],['Shared','Joint']],previous?.owner||(owner==='Combined'?'Shared':owner));
  const balance=input('balance','number',previous?centsInput(isCredit(previous.account_type)?-previous.opening_balance_cents:previous.opening_balance_cents):'0',{step:'.01',required:'',inputmode:'decimal'}),date=input('opening_date','date',previous?.opening_date||model.today,{required:'',max:model.today}),limit=input('limit','number',centsInput(previous?.credit_limit_cents),{step:'.01',min:'0',inputmode:'decimal'});
  const payment=select('preferred',[['','Choose automatically'],...accountOptions({credit:false,exclude:id})],previous?.preferred_payment_account_id||activeAccounts().find(x=>x.owner===who.value&&x.account_type==='chequing')?.id);
  const balanceField=field('Starting balance (CAD)',balance),credit=field('Credit limit (CAD)',limit),payField=field('Preferred payment account',payment);
@@ -342,6 +458,7 @@ function showAccount(a){
   panel.append(append(el('div','metric-row'),metric('Credit limit',a.credit_limit_cents),metric('Available credit',a.available_credit_cents)));
  }
  content.append(panel,btn('Edit account',()=>openAccount(account(a.id)),'secondary'));
+ if(a.account_type==='savings'&&!a.is_archived)content.append(btn('Savings goals',()=>{closeSheet();reportView='goals';navigate('reports');},'secondary'));
  if(isCredit(a.account_type)){
   const statements=model.statements.filter(s=>s.account_id===a.id).sort((a,b)=>b.due_date.localeCompare(a.due_date));
   if(!a.is_archived)content.append(btn('Add statement',()=>openStatement(a),'primary'));
@@ -421,15 +538,20 @@ sheet.addEventListener('click',e=>{if(!busy&&e.target===sheet){const r=sheet.get
 if(live){
  showSignedOut(false);
  const form=$('login-form'),submit=$('login-submit'),err=$('login-error');
- form.addEventListener('submit',async e=>{
-  e.preventDefault();if(busy)return;busy=true;submit.disabled=true;err.hidden=true;
+ function prepareLogin(){
   try{
-   if(!backend){
-    const config=window.BUDGET_CONFIG;
-    if(!window.supabase||!config?.url||!config?.publishableKey?.startsWith('sb_publishable_'))throw Error('App configuration could not load. Refresh and try again.');
-    backend=makeLiveData(window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:false,autoRefreshToken:true,detectSessionInUrl:false}}));
-    backend.onSignedOut(()=>{if(!signedOut)clearSession();});
-   }
+   const config=window.BUDGET_CONFIG;
+   if(typeof window.supabase?.createClient!=='function'||config?.url!=='https://wwjfvvwitmqrjqkfmtze.supabase.co'||!config?.publishableKey?.startsWith('sb_publishable_'))throw Error('Sign-in could not load. Check your connection and reload.');
+   backend=makeLiveData(window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:false,autoRefreshToken:true,detectSessionInUrl:false}}));
+   backend.onSignedOut(()=>{if(!signedOut)clearSession();});
+   document.documentElement.dataset.authReady='true';submit.disabled=false;
+  }catch(e){document.documentElement.dataset.authReady='false';err.textContent=e.message;err.hidden=false;submit.disabled=true;}
+ }
+ submit.disabled=true;
+ if(document.readyState==='complete')prepareLogin();else window.addEventListener('load',prepareLogin,{once:true});
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(busy||!backend)return;busy=true;submit.disabled=true;err.hidden=true;
+  try{
    const d=new FormData(form);await backend.signIn(String(d.get('email')).trim(),String(d.get('password')));
    form.reset();model=await backend.load();signedOut=false;stale=false;
    $('signed-out').hidden=true;$('app-frame').hidden=false;render();$('main').focus({preventScroll:true});
@@ -438,6 +560,7 @@ if(live){
  });
  // Re-read when a new day begins or another device may have entered a payment.
  window.addEventListener('focus',()=>{if(!signedOut&&!sheet.open&&!busy)refresh();});
+ window.addEventListener('pageshow',e=>{if(e.persisted&&!signedOut)signOut();});
 }else{
  $('open-preview').addEventListener('click',openPreview);
  if(signedOut)showSignedOut(false);else render();

@@ -1,6 +1,7 @@
 import {todayMoncton} from './ui-model.mjs';
-const TABLES={accounts:'bf6_accounts',transactions:'bf6_transactions',statements:'bf6_credit_statements',schedules:'bf6_recurring_schedules'};
-export const emptyModel=()=>({today:todayMoncton(),accounts:[],transactions:[],statements:[],schedules:[],monthlyBudget:null});
+const TABLES={accounts:'bf6_accounts',transactions:'bf6_transactions',statements:'bf6_credit_statements',schedules:'bf6_recurring_schedules',goals:'bf6_savings_goals',budgets:'bf6_monthly_budgets'};
+export const emptyModel=()=>({today:todayMoncton(),accounts:[],transactions:[],statements:[],schedules:[],goals:[],budgets:[]});
+const equal=(a,b)=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));};
 const fail=error=>{if(error)throw Error(error.message||'Unable to contact Budget Family.');};
 export function makeLiveData(client){
  async function all(table){
@@ -33,7 +34,7 @@ export function makeLiveData(client){
     if(error){
      // Stable draft ID: a lost response can be safely checked without a second insert.
      const current=await client.from(table).select('*').eq('id',row.id).maybeSingle();
-     if(!current.error&&current.data&&Object.entries(row).every(([k,v])=>current.data[k]===v))return;
+     if(!current.error&&current.data&&Object.entries(row).every(([k,v])=>equal(current.data[k],v)))return;
      fail(error);
     }
    }
