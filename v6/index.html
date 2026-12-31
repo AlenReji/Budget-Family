@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10100f">
+  <meta name="description" content="Budget Family 6.0 — a simple account-based family budget.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Budget Family · Design preview</title>
+  <link rel="stylesheet" href="./ui.css">
+  <script type="module" src="./ui.mjs"></script>
+</head>
+<body>
+  <div class="app-frame">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">BF</span>
+        <span>Budget Family</span>
+      </div>
+      <button class="icon-button" id="settings" type="button" aria-label="Settings"></button>
+    </header>
+    <div class="preview-strip"><span>Design preview</span><span>Sample data only</span></div>
+    <main id="main" tabindex="-1">
+      <section aria-live="polite" id="screen">
+        <h1>Budget Family</h1>
+        <p>Loading the design preview…</p>
+      </section>
+    </main>
+    <nav class="bottom-nav" id="tabs" aria-label="Main navigation"></nav>
+  </div>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-top"><h2 id="sheet-title"></h2><button id="close-sheet" type="button" class="icon-button" aria-label="Close"></button></div>
+    <div id="sheet-content"></div>
+  </dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <noscript>Budget Family requires JavaScript to display the preview.</noscript>
+</body>
+</html>
